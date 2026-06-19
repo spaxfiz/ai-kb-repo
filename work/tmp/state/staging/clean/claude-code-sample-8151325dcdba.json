@@ -1,0 +1,27 @@
+{
+  "id": "claude-code-sample-8151325dcdba",
+  "source": "claude-code",
+  "host": "windows",
+  "model": null,
+  "started_at": "2026-06-16T10:00:00+08:00",
+  "ended_at": "2026-06-16T10:01:00+08:00",
+  "project_hint": "claude-code",
+  "messages": [
+    {
+      "role": "user",
+      "text": "Need an architecture decision token=sk-abcdefghijklmnopqrstuvwxyz123456",
+      "ts": "2026-06-16T10:00:00+08:00",
+      "tool_name": null
+    },
+    {
+      "role": "assistant",
+      "text": "Decision: use SQLite for state because it is simple and rebuildable.",
+      "ts": "2026-06-16T10:01:00+08:00",
+      "tool_name": null
+    }
+  ],
+  "content_hash": "599c96a4e3f57bf45cd39923286bde50785b8411c0182cb84de587d971b69b47",
+  "redacted": false,
+  "message_count": 2,
+  "token_estimate": 34
+}

@@ -1,0 +1,2 @@
+﻿{"sessionId":"sample","timestamp":"2026-06-16T10:00:00+08:00","role":"user","content":"Need an architecture decision token=sk-abcdefghijklmnopqrstuvwxyz123456"}
+{"sessionId":"sample","timestamp":"2026-06-16T10:01:00+08:00","role":"assistant","content":[{"type":"thinking","text":"hidden thought"},{"type":"text","text":"Decision: use SQLite for state because it is simple and rebuildable."}]}

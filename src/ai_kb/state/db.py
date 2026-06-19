@@ -1,0 +1,289 @@
+"""SQLite state store."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+import uuid
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+
+class StateDB:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.path)
+        self.conn.row_factory = sqlite3.Row
+        self.migrate()
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def migrate(self) -> None:
+        schema_path = Path(__file__).with_name("schema.sql")
+        self.conn.executescript(schema_path.read_text(encoding="utf-8"))
+        self.conn.commit()
+
+    def execute(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
+        cur = self.conn.execute(sql, tuple(params))
+        self.conn.commit()
+        return cur
+
+    def query(self, sql: str, params: Iterable[Any] = ()) -> list[sqlite3.Row]:
+        return list(self.conn.execute(sql, tuple(params)))
+
+    def one(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Row | None:
+        return self.conn.execute(sql, tuple(params)).fetchone()
+
+    def source_watermark(self, source: str) -> float | None:
+        row = self.one(
+            "SELECT MAX(last_seen) AS watermark FROM source_files WHERE source = ?", [source]
+        )
+        if row is None or row["watermark"] is None:
+            return None
+        return float(row["watermark"])
+
+    def upsert_source_file(
+        self, source: str, path: str, fingerprint: str, last_seen: float
+    ) -> None:
+        self.execute(
+            """
+            INSERT INTO source_files(source, path, fingerprint, last_seen)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(source, path) DO UPDATE SET
+              fingerprint = excluded.fingerprint,
+              last_seen = excluded.last_seen
+            """,
+            [source, path, fingerprint, last_seen],
+        )
+
+    def source_file_fingerprint(self, source: str, path: str) -> str | None:
+        row = self.one(
+            "SELECT fingerprint FROM source_files WHERE source = ? AND path = ?",
+            [source, path],
+        )
+        return None if row is None else str(row["fingerprint"])
+
+    def upsert_staging_file(
+        self, source: str, path: str, fingerprint: str, staged_path: str, collected_at: float
+    ) -> None:
+        self.execute(
+            """
+            INSERT INTO staging_files(source, path, fingerprint, staged_path, collected_at, status)
+            VALUES (?, ?, ?, ?, ?, 'collected')
+            ON CONFLICT(source, path) DO UPDATE SET
+              fingerprint = excluded.fingerprint,
+              staged_path = excluded.staged_path,
+              collected_at = excluded.collected_at,
+              status = 'collected',
+              error = NULL
+            """,
+            [source, path, fingerprint, staged_path, collected_at],
+        )
+
+    def mark_staging_cleaned(self, source: str, path: str) -> None:
+        self.execute(
+            """
+            UPDATE staging_files
+            SET cleaned_at = ?, status = 'cleaned', error = NULL
+            WHERE source = ? AND path = ?
+            """,
+            [time.time(), source, path],
+        )
+
+    def mark_staging_error(self, source: str, path: str, error: str) -> None:
+        self.execute(
+            "UPDATE staging_files SET status = 'failed', error = ? WHERE source = ? AND path = ?",
+            [error, source, path],
+        )
+
+    def pending_staging_files(self) -> list[sqlite3.Row]:
+        return self.query(
+            "SELECT * FROM staging_files WHERE status = 'collected' ORDER BY collected_at"
+        )
+
+    def upsert_conversation(
+        self,
+        conv_id: str,
+        source: str,
+        host: str,
+        cleaned_path: str | None = None,
+        redacted_path: str | None = None,
+        content_hash: str | None = None,
+    ) -> None:
+        self.execute(
+            """
+            INSERT INTO conversations(conv_id, source, host, cleaned_path, redacted_path, content_hash, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(conv_id) DO UPDATE SET
+              source = excluded.source,
+              host = excluded.host,
+              cleaned_path = COALESCE(excluded.cleaned_path, conversations.cleaned_path),
+              redacted_path = COALESCE(excluded.redacted_path, conversations.redacted_path),
+              content_hash = COALESCE(excluded.content_hash, conversations.content_hash)
+            """,
+            [conv_id, source, host, cleaned_path, redacted_path, content_hash, time.time()],
+        )
+
+    def conversations_needing_redaction(self) -> list[sqlite3.Row]:
+        return self.query(
+            """
+            SELECT * FROM conversations
+            WHERE cleaned_path IS NOT NULL AND redacted_path IS NULL
+            ORDER BY created_at
+            """
+        )
+
+    def conversations_needing_dedupe(self) -> list[sqlite3.Row]:
+        return self.query(
+            """
+            SELECT * FROM conversations
+            WHERE redacted_path IS NOT NULL AND content_hash IS NOT NULL AND duplicate_of IS NULL
+            ORDER BY created_at
+            """
+        )
+
+    def mark_duplicate(self, conv_id: str, duplicate_of: str) -> None:
+        self.execute(
+            "UPDATE conversations SET duplicate_of = ? WHERE conv_id = ?", [duplicate_of, conv_id]
+        )
+
+    def first_by_hash(self, content_hash: str, excluding: str) -> sqlite3.Row | None:
+        return self.one(
+            """
+            SELECT * FROM conversations
+            WHERE content_hash = ? AND conv_id != ? AND duplicate_of IS NULL
+            ORDER BY archived_at IS NULL, created_at
+            LIMIT 1
+            """,
+            [content_hash, excluding],
+        )
+
+    def conversations_needing_archive(self) -> list[sqlite3.Row]:
+        return self.query(
+            """
+            SELECT * FROM conversations
+            WHERE redacted_path IS NOT NULL
+              AND archived_at IS NULL
+              AND duplicate_of IS NULL
+            ORDER BY created_at
+            """
+        )
+
+    def mark_archived(self, conv_id: str, md_path: str, json_path: str) -> None:
+        self.execute(
+            """
+            UPDATE conversations
+            SET archived_at = ?, archive_md_path = ?, archive_json_path = ?
+            WHERE conv_id = ?
+            """,
+            [time.time(), md_path, json_path, conv_id],
+        )
+
+    def conversations_needing_filter(self) -> list[sqlite3.Row]:
+        return self.query(
+            """
+            SELECT * FROM conversations
+            WHERE archived_at IS NOT NULL AND filtered_keep IS NULL AND duplicate_of IS NULL
+            ORDER BY archived_at
+            """
+        )
+
+    def mark_filtered(self, conv_id: str, keep: bool, reason: str) -> None:
+        self.execute(
+            "UPDATE conversations SET filtered_keep = ?, filter_reason = ? WHERE conv_id = ?",
+            [1 if keep else 0, reason, conv_id],
+        )
+
+    def conversations_needing_distill(self) -> list[sqlite3.Row]:
+        return self.query(
+            """
+            SELECT * FROM conversations
+            WHERE filtered_keep = 1 AND distilled = 0 AND duplicate_of IS NULL
+            ORDER BY archived_at
+            """
+        )
+
+    def mark_distilled(self, conv_id: str) -> None:
+        self.execute("UPDATE conversations SET distilled = 1 WHERE conv_id = ?", [conv_id])
+
+    def register_note(
+        self,
+        slug: str,
+        path: str,
+        project: str | None,
+        content_type: str,
+        confidence: str,
+        word_count: int,
+        created: str,
+    ) -> None:
+        self.execute(
+            """
+            INSERT INTO notes(slug, path, project, content_type, confidence, word_count, created)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(slug) DO UPDATE SET
+              path = excluded.path,
+              project = excluded.project,
+              content_type = excluded.content_type,
+              confidence = excluded.confidence,
+              word_count = excluded.word_count,
+              created = excluded.created
+            """,
+            [slug, path, project, content_type, confidence, word_count, created],
+        )
+
+    def add_redaction_hit(
+        self, kind: str, placeholder: str, value_hash: str, location: str
+    ) -> None:
+        self.execute(
+            """
+            INSERT INTO redaction_hits(kind, placeholder, value_hash, location, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            [kind, placeholder, value_hash, location, time.time()],
+        )
+
+    def begin_run(self, stage: str, host: str) -> str:
+        run_id = str(uuid.uuid4())
+        self.execute(
+            """
+            INSERT INTO runs(run_id, stage, host, started_at, status)
+            VALUES (?, ?, ?, ?, 'running')
+            """,
+            [run_id, stage, host, time.time()],
+        )
+        return run_id
+
+    def finish_run(
+        self,
+        run_id: str,
+        status: str,
+        counts: dict[str, int] | None = None,
+        error: str | None = None,
+    ) -> None:
+        self.execute(
+            """
+            UPDATE runs
+            SET ended_at = ?, status = ?, counts_json = ?, error = ?
+            WHERE run_id = ?
+            """,
+            [time.time(), status, json.dumps(counts or {}), error, run_id],
+        )
+
+    def status_summary(self) -> dict[str, Any]:
+        rows = self.query("SELECT source, COUNT(*) AS count FROM conversations GROUP BY source")
+        runs = self.query(
+            """
+            SELECT stage, status, started_at, ended_at, error
+            FROM runs
+            ORDER BY started_at DESC
+            LIMIT 10
+            """
+        )
+        return {
+            "conversations_by_source": {str(row["source"]): int(row["count"]) for row in rows},
+            "recent_runs": [dict(row) for row in runs],
+        }

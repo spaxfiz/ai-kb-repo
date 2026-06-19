@@ -1,0 +1,50 @@
+host = "windows"
+data_repo_path = "work/tmp/vault"
+local_state_dir = "work/tmp/state"
+
+[sources.claude_code]
+enabled = true
+paths = ["%USERPROFILE%/.claude/projects"]
+glob = "**/*.jsonl"
+
+[sources.claude_cowork]
+enabled = false
+paths = ["%LOCALAPPDATA%/Claude-3p/local-agent-mode-sessions"]
+glob = "**/*.jsonl"
+
+[sources.codex]
+enabled = true
+paths = ["%USERPROFILE%/.codex/sessions"]
+glob = "**/*.jsonl"
+
+[sources.codex_desktop]
+enabled = false
+paths = ["%APPDATA%/Codex"]
+glob = "**/*.jsonl"
+
+[sources.vscode_claude]
+enabled = false
+paths = ["%APPDATA%/Code/User/globalStorage"]
+glob = "**/*.{json,jsonl}"
+
+[sources.web_export]
+enabled = true
+inbox = "work/tmp/inbox"
+
+[llm]
+filter_model = "claude-haiku-4"
+distill_model = "claude-sonnet-4"
+classify_model = "claude-haiku-4"
+evolve_model = "claude-sonnet-4"
+temperature = 0.2
+max_retries = 3
+enabled = false
+
+[redaction]
+mode = "high-confidence"
+extra_patterns = []
+
+[evolve]
+split_word_threshold = 800
+split_topic_threshold = 3
+max_actions_per_run = 10

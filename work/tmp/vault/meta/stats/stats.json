@@ -1,0 +1,63 @@
+{
+  "generated_at": "2026-06-17T00:59:05.485262+08:00",
+  "schema_version": 1,
+  "scale": {
+    "conversations_total": 1,
+    "notes_total": 0,
+    "by_source": {
+      "claude-code": 1
+    },
+    "by_host": {
+      "windows": 1
+    },
+    "repo_size_mb": 0.002
+  },
+  "pipeline_health": {
+    "filter_pass_rate": 0.0,
+    "distill_yield": 0.0,
+    "unclassified_backlog": 0,
+    "pending_distill": 0,
+    "distill_lag_hours_p50": 0.0,
+    "redaction_hits_by_type": {
+      "OPENAI_KEY": 1
+    },
+    "per_host_runs": {
+      "windows": {
+        "last_success_at": 1781629145.4766865,
+        "parse_failures": 0
+      }
+    }
+  },
+  "knowledge_quality": {
+    "notes_by_project": {},
+    "orphan_notes": 0,
+    "avg_link_density": 0.0,
+    "by_content_type": {},
+    "low_confidence_notes": 0
+  },
+  "evolution": {
+    "split_candidates": 0,
+    "merge_candidates": 0,
+    "open_proposals": 0
+  },
+  "cost": {
+    "llm_tokens_today": {
+      "distill": 0,
+      "classify": 0,
+      "evolve": 0
+    },
+    "llm_cost_usd_today": 0.0,
+    "llm_cost_usd_mtd": 0.0
+  },
+  "trend": {
+    "note": "Pipeline-generated daily snapshots.",
+    "daily": [
+      {
+        "date": "2026-06-17",
+        "conversations_total": 1,
+        "notes_total": 0,
+        "unclassified_backlog": 0
+      }
+    ]
+  }
+}
