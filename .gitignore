@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Local runtime state and machine-specific config
+config.local.toml
+.ai-kb/
+local-state/
+
+# Generated smoke-test data
+work/tmp/

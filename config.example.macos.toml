@@ -1,0 +1,59 @@
+host = "macos"
+data_repo_path = "~/Vaults/ai-knowledge-base"
+local_state_dir = "~/.ai-kb"
+
+# All macOS paths below are best-effort defaults. Run `ai-kb setup` (which calls
+# probe) to confirm they exist on this machine, then adjust. cc-switch / third-party
+# routers may relocate these — paths support multiple entries and glob patterns.
+
+[sources.claude_code]
+enabled = true
+paths = ["~/.claude/projects"]
+glob = "**/*.jsonl"
+
+[sources.claude_cowork]
+enabled = false
+paths = ["~/Library/Application Support/Claude"]   # 待实测
+glob = "**/*.jsonl"
+
+[sources.codex]
+enabled = true
+paths = ["~/.codex/sessions"]                        # 待实测
+glob = "**/*.jsonl"
+
+[sources.codex_desktop]
+enabled = false
+paths = ["~/Library/Application Support/Codex"]      # 待实测
+glob = "**/*.jsonl"
+
+[sources.vscode_claude]
+enabled = false
+paths = ["~/Library/Application Support/Code/User/globalStorage"]  # 待实测
+glob = "**/*.{json,jsonl}"
+
+[sources.web_export]
+enabled = true
+inbox = "~/ai-kb-inbox"
+
+[llm]
+enabled = false
+# api_base: third-party gateway / router base URL (leave empty for the provider default).
+api_base = ""
+# api_key: credential for distillation/classification/evolution. This file is
+# gitignored — the key stays on this machine and never enters any repo.
+api_key = ""
+filter_model = "claude-haiku-4"
+distill_model = "claude-sonnet-4"
+classify_model = "claude-haiku-4"
+evolve_model = "claude-sonnet-4"
+temperature = 0.2
+max_retries = 3
+
+[redaction]
+mode = "high-confidence"
+extra_patterns = []
+
+[evolve]
+split_word_threshold = 800
+split_topic_threshold = 3
+max_actions_per_run = 10
