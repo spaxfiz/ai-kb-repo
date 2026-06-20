@@ -36,7 +36,20 @@ class StateDB:
         return list(self.conn.execute(sql, tuple(params)))
 
     def one(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Row | None:
-        return self.conn.execute(sql, tuple(params)).fetchone()
+        row: sqlite3.Row | None = self.conn.execute(sql, tuple(params)).fetchone()
+        return row
+
+    def scalar_int(self, sql: str, params: Iterable[Any] = ()) -> int:
+        """Run a single-aggregate query (COUNT/SUM/...) and return it as int.
+
+        Aggregate queries always return exactly one row, so the first column is
+        safe to read; NULL (e.g. SUM over no rows) is normalized to 0.
+        """
+        row = self.conn.execute(sql, tuple(params)).fetchone()
+        if row is None:
+            return 0
+        value = row[0]
+        return int(value) if value is not None else 0
 
     def source_watermark(self, source: str) -> float | None:
         row = self.one(
@@ -66,6 +79,13 @@ class StateDB:
             [source, path],
         )
         return None if row is None else str(row["fingerprint"])
+
+    def failed_staging_paths(self, source: str) -> set[str]:
+        rows = self.query(
+            "SELECT path FROM staging_files WHERE source = ? AND status = 'failed'",
+            [source],
+        )
+        return {str(row["path"]) for row in rows}
 
     def upsert_staging_file(
         self, source: str, path: str, fingerprint: str, staged_path: str, collected_at: float
@@ -273,7 +293,36 @@ class StateDB:
             [time.time(), status, json.dumps(counts or {}), error, run_id],
         )
 
+    def abandon_superseded_runs(self) -> int:
+        """Close stale running rows when a newer terminal run already exists.
+
+        A process interrupted outside Python may not reach ``finish_run``. If
+        the same stage/host later completes, the old running row is only audit
+        noise and should not keep status looking active.
+        """
+        cur = self.conn.execute(
+            """
+            UPDATE runs
+            SET ended_at = COALESCE(ended_at, ?),
+                status = 'abandoned',
+                error = COALESCE(error, 'superseded by a newer completed run')
+            WHERE status = 'running'
+              AND EXISTS (
+                SELECT 1
+                FROM runs AS newer
+                WHERE newer.stage = runs.stage
+                  AND newer.host = runs.host
+                  AND newer.started_at > runs.started_at
+                  AND newer.status != 'running'
+              )
+            """,
+            [time.time()],
+        )
+        self.conn.commit()
+        return int(cur.rowcount)
+
     def status_summary(self) -> dict[str, Any]:
+        self.abandon_superseded_runs()
         rows = self.query("SELECT source, COUNT(*) AS count FROM conversations GROUP BY source")
         runs = self.query(
             """
@@ -283,7 +332,23 @@ class StateDB:
             LIMIT 10
             """
         )
+        failed_count = self.scalar_int(
+            "SELECT COUNT(*) FROM staging_files WHERE status = 'failed'"
+        )
+        failed = self.query(
+            """
+            SELECT source, path, error
+            FROM staging_files
+            WHERE status = 'failed'
+            ORDER BY collected_at DESC
+            LIMIT 10
+            """
+        )
         return {
             "conversations_by_source": {str(row["source"]): int(row["count"]) for row in rows},
             "recent_runs": [dict(row) for row in runs],
+            "failed_staging_files": {
+                "count": failed_count,
+                "recent": [dict(row) for row in failed],
+            },
         }

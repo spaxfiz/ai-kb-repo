@@ -6,7 +6,7 @@ from pathlib import Path
 from ai_kb.config import AppConfig
 from ai_kb.context import make_context
 from ai_kb.models import Note, NoteFrontmatter
-from ai_kb.notes.writer import write_note
+from ai_kb.notes.writer import slugify, write_note
 from ai_kb.pipeline.stats import build_stats
 
 
@@ -30,6 +30,12 @@ def test_write_note_to_project_folder(tmp_path: Path) -> None:
     assert "projects" in target.parts
     text = target.read_text(encoding="utf-8")
     assert "Use SQLite for Local State" in text
+
+
+def test_slugify_avoids_windows_invalid_filename_edges() -> None:
+    assert slugify("CON") == "CON-note"
+    assert slugify(" name. ") == "name"
+    assert slugify("a/b:c*d?e") == "a-b-c-d-e"
 
 
 def test_build_stats_counts_conversations_and_notes(tmp_path: Path) -> None:

@@ -44,34 +44,37 @@ host = "windows-laptop"
 Windows example:
 
 ```toml
-data_repo_path = "D:/Vaults/ai-knowledge-base"
+data_repo_path = "D:/ai-kb-vault"
 local_state_dir = "D:/LocalState/ai-kb"
 ```
 
 macOS example:
 
 ```toml
-data_repo_path = "/Users/fizzy/Vaults/ai-knowledge-base"
+data_repo_path = "/Users/fizzy/ai-kb-vault"
 local_state_dir = "/Users/fizzy/.ai-kb"
 ```
 
 ## Daily Operation
 
-On each machine:
+On each machine, a single command runs the pipeline and pushes:
 
-```powershell
-git -C <data_repo_path> pull --rebase
-.venv\Scripts\python -m ai_kb.cli run --config config.local.toml
-.venv\Scripts\python -m ai_kb.cli sync --config config.local.toml
+```sh
+.venv/bin/python -m ai_kb.cli run            # macOS / Linux
 ```
 
-`run` does not push by default. This lets you inspect generated files before syncing.
-
-Use this if you want one command to include sync:
-
 ```powershell
-.venv\Scripts\python -m ai_kb.cli run --config config.local.toml --include-sync
+.venv\Scripts\python -m ai_kb.cli run        # Windows
 ```
+
+`run` pulls (`--rebase`) and pushes by default. To inspect generated files
+before anything leaves the machine, hold back the push:
+
+```sh
+.venv/bin/python -m ai_kb.cli run --no-sync
+```
+
+To include LiteLLM distillation/classification/aggregation, add `--llm`.
 
 ## Conflict Avoidance
 
@@ -95,9 +98,14 @@ To reduce conflicts:
 Windows Task Scheduler can run:
 
 ```powershell
-<project>\.venv\Scripts\python.exe -m ai_kb.cli run --config <project>\config.local.toml --include-sync
+<project>\.venv\Scripts\python.exe -m ai_kb.cli run --config <project>\config.local.toml
 ```
 
-macOS `launchd` or cron can run the equivalent Python command.
+macOS `launchd` or cron can run the equivalent:
 
-For the first few days, run manually before enabling scheduling.
+```sh
+<project>/.venv/bin/python -m ai_kb.cli run --config <project>/config.local.toml
+```
+
+`run` pushes by default, so the scheduled job needs no separate sync step. For
+the first few days, run manually before enabling scheduling.

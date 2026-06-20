@@ -10,16 +10,34 @@ from typing import Any
 import frontmatter
 
 from ai_kb.models import Note, NoteFrontmatter
+from ai_kb.taxonomy import (
+    canonical_project,
+)
+from ai_kb.taxonomy import (
+    word_count as _word_count,
+)
+
+
+def word_count(text: str) -> int:
+    return _word_count(text)
 
 
 def slugify(value: str) -> str:
     safe = re.sub(r"[^A-Za-z0-9\u4e00-\u9fff._-]+", "-", value).strip("-")
-    return safe[:80] or "note"
+    safe = safe.strip(" .")
+    reserved = {"CON", "PRN", "AUX", "NUL"}
+    reserved.update(f"COM{i}" for i in range(1, 10))
+    reserved.update(f"LPT{i}" for i in range(1, 10))
+    if safe.upper() in reserved:
+        safe = f"{safe}-note"
+    return safe[:80].strip(" .") or "note"
 
 
 def note_from_payload(payload: dict[str, Any], source_session: str, host: str | None) -> Note:
     title = str(payload.get("title") or "Untitled")
-    fm_payload = payload.get("frontmatter") if isinstance(payload.get("frontmatter"), dict) else {}
+    raw_fm = payload.get("frontmatter")
+    fm_payload: dict[str, Any] = raw_fm if isinstance(raw_fm, dict) else {}
+    project = fm_payload.get("project")
     front = NoteFrontmatter.model_validate(
         {
             "title": title,
@@ -30,6 +48,7 @@ def note_from_payload(payload: dict[str, Any], source_session: str, host: str | 
             "content-type": fm_payload.get("content-type") or "concept",
             "confidence": fm_payload.get("confidence") or "medium",
             **fm_payload,
+            "project": canonical_project(str(project)) if project else None,
         }
     )
     return Note(
@@ -40,19 +59,15 @@ def note_from_payload(payload: dict[str, Any], source_session: str, host: str | 
 
 
 def write_note(vault: Path, note: Note) -> Path:
-    project = note.frontmatter.project or "未归类"
-    if project == "未归类" or "未归类" in project:
+    project = canonical_project(note.frontmatter.project)
+    if project == "未归类":
         rel_dir = Path("notes") / "_inbox"
     else:
-        rel_dir = Path("notes") / "projects" / slugify(project.replace("[[", "").replace("]]", ""))
+        rel_dir = Path("notes") / "projects" / slugify(project)
     target = vault / rel_dir / f"{note.slug}.md"
     target.parent.mkdir(parents=True, exist_ok=True)
-    post = frontmatter.Post(note.body_markdown, **note.frontmatter.model_dump(by_alias=True))
+    front = note.frontmatter.model_dump(by_alias=True)
+    front["project"] = project if project != "未归类" else None
+    post = frontmatter.Post(note.body_markdown, **front)
     target.write_text(frontmatter.dumps(post), encoding="utf-8")
     return target
-
-
-def word_count(text: str) -> int:
-    ascii_words = re.findall(r"[A-Za-z0-9_]+", text)
-    cjk_chars = re.findall(r"[\u4e00-\u9fff]", text)
-    return len(ascii_words) + len(cjk_chars)

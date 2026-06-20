@@ -85,14 +85,27 @@ def load_records(path: Path) -> list[dict[str, Any]]:
     suffix = path.suffix.lower()
     if suffix == ".jsonl":
         records: list[dict[str, Any]] = []
-        for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        malformed: list[tuple[int, str]] = []
+        for line_no, line in enumerate(
+            path.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1
+        ):
             if not line.strip():
                 continue
-            value = json.loads(line)
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError as exc:
+                malformed.append((line_no, exc.msg))
+                continue
             if isinstance(value, dict):
                 records.append(value)
             else:
                 records.append({"value": value})
+        if malformed and not records:
+            sample = ", ".join(f"line {line}: {msg}" for line, msg in malformed[:3])
+            raise ValueError(
+                f"No valid JSONL records in {path.name}; "
+                f"skipped {len(malformed)} malformed line(s): {sample}"
+            )
         return records
 
     value = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
@@ -187,7 +200,8 @@ def extract_datetime(value: Any) -> datetime | None:
         try:
             if text.endswith("Z"):
                 text = text[:-1] + "+00:00"
-            return datetime.fromisoformat(text)
+            parsed = datetime.fromisoformat(text)
         except ValueError:
             return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     return None

@@ -2,42 +2,33 @@
 
 The code repo and data repo are separate.
 
-The code repo is this project. The data repo is a private Git repository that also acts as the Obsidian vault.
+The code repo is this project. The data repo is a private Git repository named
+`ai-kb-vault` that also acts as the Obsidian vault.
+
+> The cold-start scripts (`bootstrap.bat` / `bootstrap.sh`) do all of this for
+> you — with `gh` they create and clone `ai-kb-vault` automatically. The steps
+> below are the manual equivalent if you prefer to do it yourself.
 
 ## Recommended Data Repo Creation
 
-Create an empty private repository on GitHub, for example:
+With the GitHub CLI:
 
-```text
-ai-knowledge-base
+```sh
+gh repo create ai-kb-vault --private --clone=false
+git clone https://github.com/<user>/ai-kb-vault.git ~/ai-kb-vault
 ```
 
-Clone it locally:
+Or create a private repo named `ai-kb-vault` in the GitHub web UI, then clone:
 
 ```powershell
-git clone git@github.com:<user>/ai-knowledge-base.git D:\Vaults\ai-knowledge-base
+git clone https://github.com/<user>/ai-kb-vault.git %USERPROFILE%\ai-kb-vault
 ```
 
-Or with HTTPS:
+The pipeline creates `archive/`, `notes/`, and `meta/` on first run, so an empty
+repo is fine. Point the config at it:
 
 ```powershell
-git clone https://github.com/<user>/ai-knowledge-base.git D:\Vaults\ai-knowledge-base
-```
-
-Initialize a minimal vault structure:
-
-```powershell
-New-Item -ItemType Directory -Force D:\Vaults\ai-knowledge-base\archive | Out-Null
-New-Item -ItemType Directory -Force D:\Vaults\ai-knowledge-base\notes | Out-Null
-New-Item -ItemType Directory -Force D:\Vaults\ai-knowledge-base\meta | Out-Null
-@'
-# AI Knowledge Base
-
-Private AI conversation knowledge base.
-'@ | Set-Content -Encoding UTF8 D:\Vaults\ai-knowledge-base\README.md
-git -C D:\Vaults\ai-knowledge-base add .
-git -C D:\Vaults\ai-knowledge-base commit -m "chore: initialize vault"
-git -C D:\Vaults\ai-knowledge-base push
+.venv\Scripts\python -m ai_kb.cli configure --data-repo-path %USERPROFILE%\ai-kb-vault
 ```
 
 ## Connect the Data Repo to This Program
@@ -45,7 +36,7 @@ git -C D:\Vaults\ai-knowledge-base push
 In `config.local.toml`:
 
 ```toml
-data_repo_path = "D:/Vaults/ai-knowledge-base"
+data_repo_path = "D:/ai-kb-vault"
 local_state_dir = "D:/LocalState/ai-kb"
 ```
 
@@ -64,7 +55,7 @@ Never put `local_state_dir` inside the data repo.
 After a run, the data repo will look like:
 
 ```text
-ai-knowledge-base/
+ai-kb-vault/
 ├── archive/
 │   └── claude-code/
 │       └── 2026/
@@ -91,7 +82,11 @@ ai-knowledge-base/
 Install the hook into the data repo:
 
 ```powershell
-scripts\install_hooks.ps1 -DataRepoPath D:\Vaults\ai-knowledge-base
+scripts\install_hooks.ps1 -DataRepoPath D:\Vaults\ai-kb-vault
+```
+
+```sh
+scripts/install_hooks.sh ~/ai-kb-vault   # macOS / Linux
 ```
 
 The hook prefers the project-local scanner:
@@ -104,14 +99,59 @@ If the project venv is unavailable, it falls back to `gitleaks` or `detect-secre
 
 ## Syncing the Data Repo
 
-Manual sync:
-
-```powershell
-.venv\Scripts\python -m ai_kb.cli sync --config config.local.toml
-```
+`run` commits, pulls `--rebase`, and pushes by default, so normal use needs no
+separate sync step. To run without pushing, use `run --no-sync` and push later.
 
 Normal safe order:
 
 ```text
-run/backfill -> inspect if needed -> secret-scan/pre-commit -> git pull --rebase -> git push
+run --no-sync -> inspect if needed -> run (pushes; pre-commit gate runs) 
+```
+
+The push path re-scans staged files for secrets and aborts the push if any are
+found, independent of the pre-commit hook (defense in depth).
+
+## Repair: data_repo_path Is Not a Git Work Tree
+
+If `run` reports:
+
+```text
+sync: failed ... is not a git work tree
+```
+
+then `data_repo_path` points to a normal folder, not a real Git clone. A folder
+that only contains `.git/hooks` is still not a repository.
+
+Check it with:
+
+```powershell
+git -C D:\Project\ai-kb\ai-kb-vault rev-parse --is-inside-work-tree
+```
+
+If the remote private repo already exists and is empty, convert the current
+folder into the vault repo:
+
+```powershell
+cd D:\Project\ai-kb\ai-kb-vault
+Remove-Item -Recurse -Force .git
+git init
+git branch -M main
+git remote add origin https://github.com/<you>/ai-kb-vault.git
+git add archive meta notes
+git commit -m "chore: initial ai-kb vault"
+git push -u origin main
+```
+
+If the remote already has files, clone it to a clean folder instead, then point
+the program there:
+
+```powershell
+git clone https://github.com/<you>/ai-kb-vault.git D:\Project\ai-kb\ai-kb-vault-real
+.venv\Scripts\python -m ai_kb.cli configure --data-repo-path D:\Project\ai-kb\ai-kb-vault-real
+```
+
+After repair:
+
+```powershell
+.venv\Scripts\python -m ai_kb.cli run --only sync --config config.local.toml
 ```

@@ -87,7 +87,11 @@ def redact_text(text: str, location: str) -> tuple[str, list[RedactionHit]]:
         return placeholder
 
     for kind, pattern in PATTERNS:
-        text = pattern.sub(lambda match, k=kind: replace(k, match.group(0)), text)
+
+        def replace_match(match: re.Match[str], k: str = kind) -> str:
+            return replace(k, match.group(0))
+
+        text = pattern.sub(replace_match, text)
 
     def entropy_repl(match: re.Match[str]) -> str:
         value = match.group(1)

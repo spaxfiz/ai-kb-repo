@@ -12,37 +12,62 @@ It runs on each machine independently, cleans and redacts local conversations, w
 
 ## First-Time Setup
 
+One command does the whole cold start — venv, deps, config (defaults for
+everything except LLM), the secret-scan hook, and a daily scheduled task. It
+prompts only for your vault path.
+
+```powershell
+bootstrap.bat
+```
+
+```sh
+sh bootstrap.sh        # macOS / Linux
+```
+
+Prefer to do it by hand? The equivalent steps:
+
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -e .[dev]
-Copy-Item config.example.toml config.local.toml
-.venv\Scripts\python -m ai_kb.cli --help
+.venv\Scripts\python -m ai_kb.cli setup          # config + probe paths
+.venv\Scripts\python -m ai_kb.cli schedule       # daily task (idempotent)
 ```
+
+`setup` copies the right example config for your OS to `config.local.toml` and
+prints each source path with whether it resolved. On macOS it picks
+`config.example.macos.toml` automatically.
 
 Then read these in order:
 
-1. [First-Time Setup](docs/first-time-setup.md)
-2. [Knowledge Repo Setup](docs/knowledge-repo-setup.md)
-3. [Multi-Host Usage](docs/multi-host-usage.md)
-4. [Project Structure](docs/project-structure.md)
-5. [Pipeline Flow](docs/pipeline-flow.md)
-6. [Testing](docs/testing.md)
+1. [Quickstart](docs/quickstart.md)
+2. [First-Time Setup](docs/first-time-setup.md)
+3. [Knowledge Repo Setup](docs/knowledge-repo-setup.md)
+4. [Multi-Host Usage](docs/multi-host-usage.md)
+5. [Project Structure](docs/project-structure.md)
+6. [Pipeline Flow](docs/pipeline-flow.md)
+7. [Testing](docs/testing.md)
 
-## Daily Commands
+## Commands
+
+The surface is intentionally small — five commands:
 
 ```powershell
-.venv\Scripts\python -m ai_kb.cli probe --config config.local.toml
-.venv\Scripts\python -m ai_kb.cli backfill --config config.local.toml
-.venv\Scripts\python -m ai_kb.cli run --config config.local.toml
-.venv\Scripts\python -m ai_kb.cli status --config config.local.toml
+.venv\Scripts\python -m ai_kb.cli setup          # create config + probe paths
+.venv\Scripts\python -m ai_kb.cli run            # full pipeline, pushes by default
+.venv\Scripts\python -m ai_kb.cli status         # local state + health
+.venv\Scripts\python -m ai_kb.cli evolve         # note refactor (LLM-decided with --apply)
+.venv\Scripts\python -m ai_kb.cli schedule       # install/refresh the daily task
+.venv\Scripts\python -m ai_kb.cli secret-scan    # used by the pre-commit hook
 ```
 
-LLM stages are opt-in. After LiteLLM is configured and `[llm].enabled = true`:
+Useful `run` flags:
 
 ```powershell
-.venv\Scripts\python -m ai_kb.cli distill --config config.local.toml
-.venv\Scripts\python -m ai_kb.cli classify --config config.local.toml
-.venv\Scripts\python -m ai_kb.cli evolve --config config.local.toml
+.venv\Scripts\python -m ai_kb.cli run --dry-run  # preview plan + discovered files, write nothing
+.venv\Scripts\python -m ai_kb.cli run --no-sync  # run locally, hold back the Git push
+.venv\Scripts\python -m ai_kb.cli run --llm      # also distill + classify + aggregate (needs [llm].enabled)
+.venv\Scripts\python -m ai_kb.cli run --only clean   # run a single stage for debugging
+.venv\Scripts\python -m ai_kb.cli run --from redact  # resume from a stage to the end
 ```
 
 ## Validation
@@ -52,4 +77,7 @@ LLM stages are opt-in. After LiteLLM is configured and `[llm].enabled = true`:
 .venv\Scripts\python -m pytest -q
 ```
 
-Current test suite covers config loading, cleaning, redaction, secret scanning, note writing, stats generation, and a non-LLM end-to-end backfill smoke test.
+Current test suite covers config loading, cleaning (including the real Claude
+`message`-envelope format), redaction, secret scanning, note writing, stats
+generation, LLM note aggregation, note-evolution split/apply with link repair,
+and a non-LLM end-to-end `run --no-sync` smoke test.

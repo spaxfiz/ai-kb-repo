@@ -4,16 +4,28 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from ai_kb.adapters import ADAPTERS, WebExportAdapter
+from ai_kb.adapters.base import SourceAdapter
 from ai_kb.context import Context
 from ai_kb.models import CleanConversation, Message, RawConversation, Role, Source, StageResult
 
 THINKING_TYPES = {"thinking", "redacted_thinking", "reasoning", "chain_of_thought"}
 SYSTEM_TYPES = {"system", "heartbeat", "ping"}
+# Non-conversation record types seen in real Claude Code / Cowork traces. These
+# are envelope/metadata rows, not user/assistant turns, so they are dropped whole
+# rather than parsed (v1 does not archive attachment bodies — requirements §6.2).
+SKIP_TYPES = {
+    "summary",
+    "queue-operation",
+    "mode",
+    "last-prompt",
+    "file-history-snapshot",
+    "attachment",
+}
 
 
 def run(ctx: Context) -> StageResult:
@@ -44,10 +56,10 @@ def run(ctx: Context) -> StageResult:
         except Exception as exc:  # pragma: no cover - defensive logging path
             failed += 1
             ctx.db.mark_staging_error(source_name, original_path, str(exc))
-    return StageResult(stage="clean", counts={"cleaned": cleaned, "failed": failed})
+    return StageResult(stage="clean", ok=failed == 0, counts={"cleaned": cleaned, "failed": failed})
 
 
-def adapter_for_source(ctx: Context, source_name: str):
+def adapter_for_source(ctx: Context, source_name: str) -> SourceAdapter | WebExportAdapter:
     if source_name == "web-export":
         return WebExportAdapter(ctx.config.sources.web_export, ctx.config.host)
     source = Source(source_name)
@@ -80,35 +92,53 @@ def clean_conversation(raw: RawConversation) -> CleanConversation:
 def normalize_message(record: dict[str, Any]) -> Message | None:
     if is_system_noise(record):
         return None
-    role = normalize_role(extract_role(record))
-    text, tool_name = extract_text(record)
+    inner = payload(record)
+    role = normalize_role(extract_role(record, inner))
+    text, tool_name = extract_text(inner)
     text = text.strip()
     if not text:
         return None
     return Message(role=role, text=text, ts=extract_ts(record), tool_name=tool_name)
 
 
+def payload(record: dict[str, Any]) -> dict[str, Any]:
+    """Real Claude Code/Cowork rows wrap the turn under a ``message`` key
+    (``{"type": "assistant", "message": {"role": ..., "content": [...]}}``).
+    Unwrap it so role/content resolve to the actual turn; flat rows pass through."""
+    inner = record.get("message")
+    return inner if isinstance(inner, dict) else record
+
+
 def is_system_noise(record: dict[str, Any]) -> bool:
-    type_value = str(record.get("type") or record.get("event") or "").lower()
+    top_type = str(record.get("type") or record.get("event") or "").lower()
+    if top_type in SKIP_TYPES:
+        return True
+    inner = payload(record)
+    type_value = str(inner.get("type") or inner.get("event") or top_type).lower()
     if type_value in THINKING_TYPES or type_value in SYSTEM_TYPES:
         return True
-    content = record.get("content")
+    content = inner.get("content")
     if isinstance(content, list):
         visible = [block for block in content if not is_thinking_block(block)]
         return not visible
     return False
 
 
-def extract_role(record: dict[str, Any]) -> str:
-    for key in ("role", "sender", "author", "type"):
-        value = record.get(key)
-        if isinstance(value, str) and value:
-            return value
-    author = record.get("author")
-    if isinstance(author, dict):
-        role = author.get("role") or author.get("name")
-        if isinstance(role, str):
-            return role
+def extract_role(record: dict[str, Any], inner: dict[str, Any]) -> str:
+    for source in (inner, record):
+        for key in ("role", "sender", "author"):
+            value = source.get(key)
+            if isinstance(value, str) and value:
+                return value
+        author = source.get("author")
+        if isinstance(author, dict):
+            role = author.get("role") or author.get("name")
+            if isinstance(role, str):
+                return role
+    # Real traces carry the role at the top level ``type`` (user/assistant).
+    top_type = record.get("type")
+    if isinstance(top_type, str) and top_type:
+        return top_type
     return "assistant"
 
 
@@ -151,7 +181,9 @@ def extract_text(record: dict[str, Any]) -> tuple[str, str | None]:
         value = record.get(key)
         if isinstance(value, str):
             return value, tool_name
-    return json.dumps(record, ensure_ascii=False, sort_keys=True), tool_name
+    # No recognizable text. Return empty so the message is dropped — never dump
+    # the raw record, which would leak thinking blocks into the archive.
+    return "", tool_name
 
 
 def is_thinking_block(block: Any) -> bool:
@@ -175,8 +207,8 @@ def text_from_block(block: Any) -> tuple[str, str | None]:
         if isinstance(value, str):
             return truncate_tool_payload(value), tool_name
         if isinstance(value, dict | list):
-            payload = json.dumps(value, ensure_ascii=False, sort_keys=True)
-            return truncate_tool_payload(payload), tool_name
+            serialized = json.dumps(value, ensure_ascii=False, sort_keys=True)
+            return truncate_tool_payload(serialized), tool_name
     return "", tool_name
 
 
@@ -195,13 +227,14 @@ def extract_ts(record: dict[str, Any]) -> datetime | None:
             continue
         if isinstance(value, int | float):
             timestamp = float(value) / 1000 if value > 10_000_000_000 else float(value)
-            return datetime.fromtimestamp(timestamp)
+            return datetime.fromtimestamp(timestamp, UTC)
         if isinstance(value, str):
             try:
                 text = value[:-1] + "+00:00" if value.endswith("Z") else value
-                return datetime.fromisoformat(text)
+                parsed = datetime.fromisoformat(text)
             except ValueError:
                 continue
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     return None
 
 

@@ -1,0 +1,5 @@
+{"type":"user","sessionId":"real-session-001","timestamp":"2026-06-16T10:00:00.000Z","cwd":"/Users/fizzy/proj/meal-app","gitBranch":"main","userType":"external","uuid":"u1","message":{"role":"user","content":"我们要不要给 meal-app 用 pgvector 做向量检索？帮我做个架构决策。"}}
+{"type":"assistant","sessionId":"real-session-001","timestamp":"2026-06-16T10:01:00.000Z","uuid":"a1","message":{"role":"assistant","content":[{"type":"thinking","text":"SECRET_REASONING_DO_NOT_ARCHIVE the user is asking about pgvector tradeoffs"},{"type":"text","text":"决策：meal-app 采用 pgvector。理由是数据量在单机 Postgres 可承载范围内，省去额外向量库的运维成本。"}]}}
+{"type":"queue-operation","sessionId":"real-session-001","timestamp":"2026-06-16T10:01:05.000Z","operation":"flush"}
+{"type":"user","sessionId":"real-session-001","timestamp":"2026-06-16T10:02:00.000Z","uuid":"u2","message":{"role":"user","content":[{"type":"text","text":"那写入性能呢？"}]}}
+{"type":"assistant","sessionId":"real-session-001","timestamp":"2026-06-16T10:03:00.000Z","uuid":"a2","message":{"role":"assistant","content":[{"type":"thinking","text":"ANOTHER_HIDDEN_THOUGHT about HNSW index build cost"},{"type":"text","text":"写入时 HNSW 索引构建有开销，但 meal-app 的写入频率低，可接受。"}]}}

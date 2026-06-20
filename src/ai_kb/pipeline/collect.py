@@ -22,10 +22,14 @@ def run(ctx: Context) -> StageResult:
         if source_config is None or not source_config.enabled:
             continue
         adapter = adapter_cls(source_config, ctx.config.host)
-        since = ctx.db.source_watermark(source.value)
+        failed_paths = ctx.db.failed_staging_paths(source.value)
+        since = None if failed_paths else ctx.db.source_watermark(source.value)
         for path in adapter.discover(since):
             fingerprint = adapter.fingerprint(path)
-            if ctx.db.source_file_fingerprint(source.value, str(path)) == fingerprint:
+            if (
+                ctx.db.source_file_fingerprint(source.value, str(path)) == fingerprint
+                and str(path) not in failed_paths
+            ):
                 skipped += 1
                 continue
             staged_path = copy_to_staging(path, staging_root / source.value, fingerprint)
@@ -36,9 +40,14 @@ def run(ctx: Context) -> StageResult:
 
     web_adapter = WebExportAdapter(ctx.config.sources.web_export, ctx.config.host)
     if ctx.config.sources.web_export.enabled:
-        for path in web_adapter.discover(ctx.db.source_watermark("web-export")):
+        failed_paths = ctx.db.failed_staging_paths("web-export")
+        since = None if failed_paths else ctx.db.source_watermark("web-export")
+        for path in web_adapter.discover(since):
             fingerprint = web_adapter.fingerprint(path)
-            if ctx.db.source_file_fingerprint("web-export", str(path)) == fingerprint:
+            if (
+                ctx.db.source_file_fingerprint("web-export", str(path)) == fingerprint
+                and str(path) not in failed_paths
+            ):
                 skipped += 1
                 continue
             staged_path = copy_to_staging(path, staging_root / "web-export", fingerprint)

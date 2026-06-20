@@ -28,7 +28,7 @@ This repository is the code repo.
 
 `cli.py`
 
-Typer command entrypoint. Exposes `run`, individual stages, `probe`, `status`, `evolve`, and `secret-scan`.
+Typer command entrypoint. Exposes five commands: `run` (with `--only`/`--from`/`--llm`/`--no-sync`/`--dry-run`), `setup`, `status`, `evolve`, and `secret-scan`.
 
 `config.py`
 
@@ -63,7 +63,7 @@ Current adapters:
 One module per stage:
 
 ```text
-collect -> clean -> redact -> dedupe -> archive -> filter -> distill -> classify -> index -> stats
+collect -> clean -> redact -> dedupe -> archive -> filter -> distill -> classify -> aggregate -> index -> stats
 ```
 
 `llm/`

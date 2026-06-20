@@ -3,10 +3,20 @@ param(
   [string]$DataRepoPath
 )
 
-$repo = Resolve-Path -LiteralPath $DataRepoPath
+$repo = (Resolve-Path -LiteralPath $DataRepoPath).Path
 $projectRoot = Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")
 $python = Join-Path $projectRoot ".venv\Scripts\python.exe"
-$hooks = Join-Path $repo ".git/hooks"
+$inside = & git -C $repo rev-parse --is-inside-work-tree 2>$null
+if ($LASTEXITCODE -ne 0 -or $inside.Trim() -ne "true") {
+  Write-Error "$DataRepoPath is not a Git work tree. Clone/create the private vault repo first."
+  exit 1
+}
+$hooksRaw = (& git -C $repo rev-parse --git-path hooks).Trim()
+if ([System.IO.Path]::IsPathRooted($hooksRaw)) {
+  $hooks = $hooksRaw
+} else {
+  $hooks = Join-Path $repo $hooksRaw
+}
 New-Item -ItemType Directory -Force -Path $hooks | Out-Null
 $hook = Join-Path $hooks "pre-commit"
 

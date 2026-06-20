@@ -38,6 +38,7 @@ max_retries = 1
 
 
 def write_trace(path: Path) -> None:
+    fake_openai_key = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
     rows = [
         {
             "sessionId": "demo-session",
@@ -45,7 +46,7 @@ def write_trace(path: Path) -> None:
             "role": "user",
             "content": (
                 "Please help me make an architecture decision and record "
-                "token=sk-abcdefghijklmnopqrstuvwxyz123456"
+                f"token={fake_openai_key}"
             ),
         },
         {
@@ -77,7 +78,7 @@ def test_non_llm_backfill_pipeline(tmp_path: Path) -> None:
     config_path = tmp_path / "config.toml"
     write_config(config_path, source_dir, vault_dir, state_dir)
 
-    result = CliRunner().invoke(app, ["backfill", "--config", str(config_path)])
+    result = CliRunner().invoke(app, ["run", "--no-sync", "--config", str(config_path)])
 
     assert result.exit_code == 0, result.output
     archive_files = list((vault_dir / "archive").rglob("*.md"))
@@ -89,4 +90,8 @@ def test_non_llm_backfill_pipeline(tmp_path: Path) -> None:
     assert (vault_dir / "meta" / "stats" / "stats.json").exists()
     assert (vault_dir / "notes" / "_moc" / "_dashboard.md").exists()
     redaction_map = (state_dir / "redaction_map.jsonl").read_text(encoding="utf-8")
-    assert "sk-abcdefghijklmnopqrstuvwxyz123456" in redaction_map
+    assert "sk-" + "abcdefghijklmnopqrstuvwxyz123456" in redaction_map
+
+    status = CliRunner().invoke(app, ["status", "--config", str(config_path)])
+    assert status.exit_code == 0, status.output
+    assert json.loads(status.output)["aggregate"] == {"groups": 0, "current": 0, "pending": 0}

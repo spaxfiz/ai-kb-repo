@@ -76,6 +76,10 @@ class NoteFrontmatter(BaseModel):
     related: list[str] = Field(default_factory=list)
     conflicts_with: list[str] = Field(default_factory=list, alias="conflicts-with")
     content_type: str = Field(default="concept", alias="content-type")
+    topic_key: str | None = Field(default=None, alias="topic-key")
+    claim_type: str | None = Field(default=None, alias="claim-type")
+    aggregate_hash: str | None = Field(default=None, alias="aggregate-hash")
+    evidence_notes: list[str] = Field(default_factory=list, alias="evidence-notes")
     confidence: str = "medium"
 
 

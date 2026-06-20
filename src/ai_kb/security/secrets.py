@@ -65,6 +65,8 @@ def staged_paths(repo: Path) -> list[Path]:
         ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
         cwd=repo,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
     )

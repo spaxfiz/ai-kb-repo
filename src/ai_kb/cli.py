@@ -1,36 +1,53 @@
-"""Typer CLI for ai-kb."""
+"""Typer CLI for ai-kb.
+
+The user-facing surface is intentionally small: five commands cover the whole
+workflow. Individual pipeline stages are still runnable for debugging via
+``run --only`` / ``run --from`` rather than as separate top-level commands.
+"""
 
 from __future__ import annotations
 
 import json
+import shutil
+import sys
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from ai_kb import __version__
-from ai_kb.config import AppConfig, expand_path, load_config
+from ai_kb.config import AppConfig, expand_path, load_config, set_config_value
 from ai_kb.context import Context, make_context
 from ai_kb.models import StageResult
+from ai_kb.notify import notify
 from ai_kb.pipeline import DAILY_STAGES
+from ai_kb.pipeline import aggregate as aggregate_stage
 from ai_kb.pipeline import classify as classify_stage
+from ai_kb.pipeline import curate as curate_stage
 from ai_kb.pipeline import distill as distill_stage
 from ai_kb.pipeline import evolve as evolve_stage
+from ai_kb.schedule import install_daily
 from ai_kb.security.secrets import scan_paths, staged_paths
 from ai_kb.sync.git_sync import sync as git_sync
 
-app = typer.Typer(help="AI conversation knowledge-base pipeline.")
+app = typer.Typer(
+    help="AI conversation knowledge-base pipeline.",
+    no_args_is_help=True,
+)
+
+# The non-LLM daily flow, in order. LLM stages are inserted after filter
+# when --llm is passed; sync is appended unless --no-sync.
+BASE_ORDER: list[str] = list(DAILY_STAGES)
+LLM_STAGES: list[str] = ["distill", "classify", "curate", "aggregate"]
+ALL_STAGES: list[str] = [*BASE_ORDER, *LLM_STAGES, "sync"]
 
 
-ConfigOpt = Annotated[
-    Path,
-    typer.Option("--config", "-c", help="Path to config.local.toml."),
-]
+ConfigOpt = Annotated[Path, typer.Option("--config", "-c", help="Path to config.local.toml.")]
 VerboseOpt = Annotated[bool, typer.Option("--verbose", "-v", help="Verbose logging.")]
 
 
-def build_ctx(config: Path, verbose: bool = False) -> Context:
-    return make_context(load_config(config), verbose=verbose)
+def build_ctx(config: Path, verbose: bool = False, dry_run: bool = False) -> Context:
+    return make_context(load_config(config), verbose=verbose, dry_run=dry_run)
 
 
 def run_stage(ctx: Context, name: str) -> StageResult:
@@ -40,6 +57,10 @@ def run_stage(ctx: Context, name: str) -> StageResult:
         return distill_stage.run(ctx)
     if name == "classify":
         return classify_stage.run(ctx)
+    if name == "curate":
+        return curate_stage.run(ctx)
+    if name == "aggregate":
+        return aggregate_stage.run(ctx)
     if name == "sync":
         ok, message = git_sync(ctx.vault_dir, f"chore(ai-kb): sync {ctx.config.host}")
         return StageResult(stage="sync", ok=ok, counts={"synced": 1 if ok else 0}, message=message)
@@ -58,6 +79,29 @@ def run_with_record(ctx: Context, name: str) -> StageResult:
         raise
 
 
+def plan_stages(only: str | None, from_stage: str | None, llm: bool, no_sync: bool) -> list[str]:
+    """Resolve the ordered stage list for a run from the flags."""
+    full = [*BASE_ORDER]
+    if llm:
+        idx = full.index("filter") + 1
+        full[idx:idx] = LLM_STAGES
+    if not no_sync:
+        full.append("sync")
+
+    if only:
+        _require_stage(only)
+        return [only]
+    if from_stage:
+        _require_stage(from_stage)
+        return full[full.index(from_stage) :]
+    return full
+
+
+def _require_stage(name: str) -> None:
+    if name not in ALL_STAGES:
+        raise typer.BadParameter(f"Unknown stage '{name}'. Valid: {', '.join(ALL_STAGES)}")
+
+
 @app.callback()
 def main(
     version: Annotated[bool, typer.Option("--version", help="Show version and exit.")] = False,
@@ -71,117 +115,113 @@ def main(
 def run(
     config: ConfigOpt = Path("config.local.toml"),
     verbose: VerboseOpt = False,
-    stage: Annotated[
-        str | None,
-        typer.Option("--stage", help="Run from a single stage instead of the full daily pipeline."),
-    ] = None,
-    include_llm: Annotated[
+    llm: Annotated[
         bool,
-        typer.Option("--include-llm", help="Also run distill and classify stages."),
+        typer.Option("--llm", help="Also run distill + classify + aggregate (needs [llm].enabled)."),
     ] = False,
-    include_sync: Annotated[
+    no_sync: Annotated[
         bool,
-        typer.Option("--include-sync", help="Also commit/pull/push the data repo."),
+        typer.Option("--no-sync", help="Do not commit/pull/push the data repo."),
+    ] = False,
+    only: Annotated[
+        str | None,
+        typer.Option("--only", help="Run only this one stage (for debugging)."),
+    ] = None,
+    from_stage: Annotated[
+        str | None,
+        typer.Option("--from", help="Run from this stage to the end of the plan."),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="Preview the plan and discovered files; write nothing."),
     ] = False,
 ) -> None:
-    """Run the daily pipeline or one specific stage."""
-    ctx = build_ctx(config, verbose)
+    """Run the pipeline end to end. Pushes to Git by default; use --no-sync to hold back."""
+    cfg = load_config(config)
+    stages = plan_stages(only, from_stage, llm, no_sync)
+    if dry_run:
+        typer.echo(json.dumps(dry_run_preview(cfg, stages), indent=2, ensure_ascii=False))
+        return
+    ctx = make_context(cfg, verbose=verbose)
+    failed_stages: list[str] = []
     try:
-        stage_names = [stage] if stage else list(DAILY_STAGES)
-        if include_llm and not stage:
-            stage_names.extend(["distill", "classify"])
-        if include_sync and not stage:
-            stage_names.append("sync")
-        for stage_name in stage_names:
+        for stage_name in stages:
             result = run_with_record(ctx, stage_name)
             typer.echo(format_result(result))
+            if not result.ok:
+                failed_stages.append(result.stage)
+        if failed_stages:
+            raise typer.Exit(1)
     finally:
         ctx.db.close()
 
 
 @app.command()
-def collect(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Collect changed source files into local staging."""
-    _single(config, verbose, "collect")
+def setup(
+    config: Annotated[
+        Path,
+        typer.Option("--config", "-c", help="Target config path to create."),
+    ] = Path("config.local.toml"),
+) -> None:
+    """Create config.local.toml for this OS, then probe source paths."""
+    if config.exists():
+        typer.echo(f"{config} already exists; leaving it untouched.")
+    else:
+        template = example_config_for_platform()
+        if not template.exists():
+            raise typer.BadParameter(f"Example config not found: {template}")
+        shutil.copyfile(template, config)
+        typer.echo(f"Created {config} from {template.name}. Edit paths, then re-run setup to probe.")
+    cfg = load_config(config)
+    typer.echo(json.dumps(probe_config(cfg), indent=2, ensure_ascii=False))
 
 
 @app.command()
-def clean(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Clean staged traces and remove thinking blocks."""
-    _single(config, verbose, "clean")
+def configure(
+    config: ConfigOpt = Path("config.local.toml"),
+    data_repo_path: Annotated[str | None, typer.Option(help="Set data_repo_path (vault).")] = None,
+    host: Annotated[str | None, typer.Option(help="Set host name.")] = None,
+    llm_enabled: Annotated[bool | None, typer.Option("--llm-enabled/--llm-disabled")] = None,
+    api_base: Annotated[str | None, typer.Option(help="Set [llm].api_base.")] = None,
+    api_key: Annotated[str | None, typer.Option(help="Set [llm].api_key.")] = None,
+    model: Annotated[
+        str | None,
+        typer.Option(help="Set the distill model (the primary model)."),
+    ] = None,
+    llm_timeout: Annotated[
+        int | None,
+        typer.Option("--llm-timeout", help="Set [llm].timeout_seconds."),
+    ] = None,
+) -> None:
+    """Write specific config values into config.local.toml (used by bootstrap)."""
+    ensure_config_exists(config)
+    if data_repo_path is not None:
+        set_config_value(config, "data_repo_path", data_repo_path)
+    if host is not None:
+        set_config_value(config, "host", host)
+    if api_base is not None:
+        set_config_value(config, "api_base", api_base, section="llm")
+    if api_key is not None:
+        set_config_value(config, "api_key", api_key, section="llm")
+    if model is not None:
+        set_config_value(config, "distill_model", model, section="llm")
+    if llm_timeout is not None:
+        _set_llm_int(config, "timeout_seconds", llm_timeout)
+    if llm_enabled is not None:
+        # bool is not a string value; write the literal token directly.
+        _set_llm_enabled(config, llm_enabled)
+    typer.echo("configure: updated config.local.toml")
 
 
 @app.command()
-def redact(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Redact high-confidence secrets from cleaned conversations."""
-    _single(config, verbose, "redact")
-
-
-@app.command()
-def dedupe(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Mark exact duplicate conversations."""
-    _single(config, verbose, "dedupe")
-
-
-@app.command()
-def archive(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Write redacted conversations into archive/."""
-    _single(config, verbose, "archive")
-
-
-@app.command("filter")
-def filter_cmd(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Select conversations worth distilling."""
-    _single(config, verbose, "filter")
-
-
-@app.command()
-def distill(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Distill selected conversations into notes with LiteLLM."""
-    _single(config, verbose, "distill")
-
-
-@app.command()
-def classify(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Classify inbox notes into projects with LiteLLM."""
-    _single(config, verbose, "classify")
-
-
-@app.command()
-def index(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Generate Obsidian MOC/dashboard files."""
-    _single(config, verbose, "index")
-
-
-@app.command()
-def stats(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Generate meta/stats/stats.json."""
-    _single(config, verbose, "stats")
-
-
-@app.command()
-def sync(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Commit, pull --rebase, and push the data repo."""
-    _single(config, verbose, "sync")
-
-
-@app.command()
-def backfill(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Run the non-LLM backfill pipeline."""
+def status(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
+    """Show local state: counts per source, recent runs, and health backlog."""
     ctx = build_ctx(config, verbose)
     try:
-        for name in [
-            "collect",
-            "clean",
-            "redact",
-            "dedupe",
-            "archive",
-            "filter",
-            "index",
-            "stats",
-        ]:
-            result = run_with_record(ctx, name)
-            typer.echo(format_result(result))
+        summary = ctx.db.status_summary()
+        summary["host"] = ctx.config.host
+        summary["aggregate"] = aggregate_stage.status(ctx.vault_dir)
+        typer.echo(json.dumps(summary, indent=2, ensure_ascii=False))
     finally:
         ctx.db.close()
 
@@ -190,14 +230,15 @@ def backfill(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt 
 def evolve(
     config: ConfigOpt = Path("config.local.toml"),
     verbose: VerboseOpt = False,
-    apply: Annotated[bool, typer.Option("--apply", help="Apply checked proposals.")] = False,
+    apply: Annotated[bool, typer.Option("--apply", help="Let the LLM decide and apply refactors.")] = False,
 ) -> None:
-    """Generate or apply low-frequency note refactor proposals."""
+    """Evolve notes. Writes an audit log; with --apply and [llm].enabled, the LLM
+    decides split/merge/reorg per candidate and applies confident ones directly."""
     ctx = build_ctx(config, verbose)
     run_id = ctx.db.begin_run("evolve", ctx.config.host)
     try:
         result = evolve_stage.run(ctx, apply=apply)
-        ctx.db.finish_run(run_id, "success", result.counts, result.message)
+        ctx.db.finish_run(run_id, "success" if result.ok else "failed", result.counts, result.message)
         typer.echo(format_result(result))
     except Exception as exc:
         ctx.db.finish_run(run_id, "failed", {}, str(exc))
@@ -207,20 +248,20 @@ def evolve(
 
 
 @app.command()
-def probe(config: ConfigOpt = Path("config.local.toml")) -> None:
-    """Print configured source paths and whether they exist."""
-    cfg = load_config(config)
-    typer.echo(json.dumps(probe_config(cfg), indent=2, ensure_ascii=False))
-
-
-@app.command()
-def status(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = False) -> None:
-    """Show local state summary."""
-    ctx = build_ctx(config, verbose)
-    try:
-        typer.echo(json.dumps(ctx.db.status_summary(), indent=2, ensure_ascii=False))
-    finally:
-        ctx.db.close()
+def schedule(
+    config: ConfigOpt = Path("config.local.toml"),
+    hour: Annotated[int, typer.Option("--hour", help="Daily run hour, 0-23 (local time).")] = 21,
+    minute: Annotated[int, typer.Option("--minute", help="Daily run minute, 0-59.")] = 0,
+) -> None:
+    """Install a daily system task that runs `run` (idempotent; skips if present)."""
+    python = Path(sys.executable)
+    project_dir = Path(__file__).parents[2]
+    config_abs = config.resolve()
+    result = install_daily(python, project_dir, config_abs, hour=hour, minute=minute)
+    state = "already installed" if result.already_existed else ("installed" if result.ok else "failed")
+    typer.echo(f"schedule: {state} - {result.message}")
+    if not result.ok:
+        raise typer.Exit(1)
 
 
 @app.command("secret-scan")
@@ -234,7 +275,7 @@ def secret_scan(
         typer.Option("--staged", help="Scan git staged files in the current repository."),
     ] = False,
 ) -> None:
-    """Fail if high-confidence secrets are found."""
+    """Fail if high-confidence secrets are found. Used by the pre-commit hook."""
     if staged:
         targets = staged_paths(Path.cwd())
     else:
@@ -243,26 +284,110 @@ def secret_scan(
     findings = scan_paths(targets)
     if findings:
         for finding in findings:
-            typer.echo(
-                f"{finding.path}:{finding.line}: {finding.kind} {finding.excerpt}",
-                err=True,
-            )
+            typer.echo(f"{finding.path}:{finding.line}: {finding.kind} {finding.excerpt}", err=True)
+        kinds = sorted({f.kind for f in findings})
+        notify(
+            "ai-kb: 疑似密钥未脱敏",
+            f"扫描命中 {len(findings)} 处（{', '.join(kinds)}），提交/推送已拦下。",
+        )
         raise typer.Exit(1)
     typer.echo("No high-confidence secrets found.")
 
 
-def _single(config: Path, verbose: bool, name: str) -> None:
-    ctx = build_ctx(config, verbose)
-    try:
-        result = run_with_record(ctx, name)
-        typer.echo(format_result(result))
-    finally:
-        ctx.db.close()
+def _set_llm_enabled(config: Path, enabled: bool) -> None:
+    """Write the unquoted boolean `enabled = true/false` inside [llm]."""
+    text = config.read_text(encoding="utf-8-sig")
+    lines = text.splitlines(keepends=True)
+    in_llm = False
+    token = "true" if enabled else "false"
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            in_llm = stripped == "[llm]"
+            continue
+        if in_llm and stripped.split("=")[0].strip() == "enabled":
+            lines[i] = f"enabled = {token}\n"
+            break
+    config.write_text("".join(lines), encoding="utf-8")
+
+
+def _set_llm_int(config: Path, key: str, value: int) -> None:
+    if value <= 0:
+        raise typer.BadParameter(f"{key} must be positive")
+    _set_llm_literal(config, key, str(value))
+
+
+def _set_llm_literal(config: Path, key: str, value: str) -> None:
+    """Write an unquoted TOML literal inside [llm], inserting if missing."""
+    text = config.read_text(encoding="utf-8-sig")
+    lines = text.splitlines(keepends=True)
+    in_llm = False
+    insert_at: int | None = None
+    replaced = False
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if in_llm and insert_at is None:
+                insert_at = i
+                break
+            in_llm = stripped == "[llm]"
+            continue
+        if in_llm and stripped.split("=")[0].strip() == key:
+            lines[i] = f"{key} = {value}\n"
+            replaced = True
+            break
+    if not replaced:
+        if not in_llm:
+            raise typer.BadParameter("[llm] section not found")
+        insert_at = len(lines) if insert_at is None else insert_at
+        lines.insert(insert_at, f"{key} = {value}\n")
+    config.write_text("".join(lines), encoding="utf-8")
+
+
+def ensure_config_exists(config: Path) -> None:
+    """Create a local config from the platform template when missing."""
+    if config.exists():
+        return
+    template = example_config_for_platform()
+    if not template.exists():
+        raise typer.BadParameter(f"Example config not found: {template}")
+    config.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(template, config)
+    typer.echo(f"Created {config} from {template.name}.")
 
 
 def format_result(result: StageResult) -> str:
     suffix = f" - {result.message}" if result.message else ""
     return f"{result.stage}: {'ok' if result.ok else 'failed'} {result.counts}{suffix}"
+
+
+def example_config_for_platform() -> Path:
+    root = Path(__file__).parents[2]
+    if sys.platform == "darwin":
+        return root / "config.example.macos.toml"
+    return root / "config.example.toml"
+
+
+def dry_run_preview(config: AppConfig, stages: list[str]) -> dict[str, object]:
+    from ai_kb.adapters import ADAPTERS, WebExportAdapter
+
+    discovered: dict[str, int] = {}
+    for source, adapter_cls in ADAPTERS.items():
+        source_cfg = config.source_config(source)
+        if source_cfg is None or not source_cfg.enabled:
+            continue
+        adapter = adapter_cls(source_cfg, config.host)
+        discovered[source.value] = sum(1 for _ in adapter.discover(None))
+    if config.sources.web_export.enabled:
+        web = WebExportAdapter(config.sources.web_export, config.host)
+        discovered["web-export"] = sum(1 for _ in web.discover(None))
+    return {
+        "host": config.host,
+        "plan": stages,
+        "data_repo_path": str(config.data_repo_path),
+        "discovered_files": discovered,
+        "sources": probe_config(config)["sources"],
+    }
 
 
 def probe_config(config: AppConfig) -> dict[str, object]:
@@ -273,12 +398,6 @@ def probe_config(config: AppConfig) -> dict[str, object]:
         "codex-desktop": config.sources.codex_desktop,
         "vscode-claude": config.sources.vscode_claude,
     }
-    result: dict[str, object] = {
-        "host": config.host,
-        "data_repo_path": str(config.data_repo_path),
-        "local_state_dir": str(config.local_state_dir),
-        "sources": {},
-    }
     sources: dict[str, object] = {}
     for name, source_cfg in file_sources.items():
         sources[name] = [
@@ -286,16 +405,23 @@ def probe_config(config: AppConfig) -> dict[str, object]:
                 "path": str(expand_path(path)),
                 "exists": expand_path(path).exists(),
                 "enabled": source_cfg.enabled,
+                "unresolved": "%" in str(expand_path(path)),
             }
             for path in source_cfg.paths
         ]
+    inbox = expand_path(config.sources.web_export.inbox)
     sources["web-export"] = {
-        "path": str(expand_path(config.sources.web_export.inbox)),
-        "exists": expand_path(config.sources.web_export.inbox).exists(),
+        "path": str(inbox),
+        "exists": inbox.exists(),
         "enabled": config.sources.web_export.enabled,
+        "unresolved": "%" in str(inbox),
     }
-    result["sources"] = sources
-    return result
+    return {
+        "host": config.host,
+        "data_repo_path": str(config.data_repo_path),
+        "local_state_dir": str(config.local_state_dir),
+        "sources": sources,
+    }
 
 
 def expand_scan_targets(paths: list[Path]) -> list[Path]:

@@ -16,6 +16,7 @@ class Context:
     config: AppConfig
     db: StateDB
     logger: structlog.BoundLogger
+    dry_run: bool = False
 
     @property
     def state_dir(self) -> Path:
@@ -26,7 +27,7 @@ class Context:
         return self.config.data_repo_path
 
 
-def make_context(config: AppConfig, verbose: bool = False) -> Context:
+def make_context(config: AppConfig, verbose: bool = False, dry_run: bool = False) -> Context:
     structlog.configure(
         processors=[
             structlog.processors.TimeStamper(fmt="iso"),
@@ -37,4 +38,4 @@ def make_context(config: AppConfig, verbose: bool = False) -> Context:
     config.local_state_dir.mkdir(parents=True, exist_ok=True)
     config.data_repo_path.mkdir(parents=True, exist_ok=True)
     db = StateDB(config.local_state_dir / "state.sqlite3")
-    return Context(config=config, db=db, logger=logger)
+    return Context(config=config, db=db, logger=logger, dry_run=dry_run)

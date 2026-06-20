@@ -12,12 +12,14 @@ Run tests from the project virtual environment:
 The test suite includes:
 
 - Config loading and Windows BOM compatibility.
-- Source cleaning and thinking removal.
+- Source cleaning and thinking removal, including the real Claude `message`-envelope format.
 - High-confidence redaction and reversible local mapping.
 - Secret scanner behavior.
 - Note writer frontmatter output.
 - Stats generation.
-- Non-LLM end-to-end backfill smoke test.
+- LLM aggregation: rule grouping, topic-note creation, and unchanged-group skip.
+- Note evolution: split proposal -> apply, with body + frontmatter link repair, archive layer untouched.
+- Non-LLM end-to-end `run --no-sync` smoke test.
 
 ## Why Tests Do Not Call Real LLMs
 
@@ -30,7 +32,7 @@ Remove-Item -Recurse -Force -ErrorAction SilentlyContinue work\tmp
 New-Item -ItemType Directory -Force work\tmp\sample-source | Out-Null
 
 @'
-{"sessionId":"sample","timestamp":"2026-06-16T10:00:00+08:00","role":"user","content":"Need an architecture decision token=sk-abcdefghijklmnopqrstuvwxyz123456"}
+{"sessionId":"sample","timestamp":"2026-06-16T10:00:00+08:00","role":"user","content":"Need an architecture decision token=demo-token"}
 {"sessionId":"sample","timestamp":"2026-06-16T10:01:00+08:00","role":"assistant","content":[{"type":"thinking","text":"hidden thought"},{"type":"text","text":"Decision: use SQLite for state because it is simple and rebuildable."}]}
 '@ | Set-Content -Encoding UTF8 work\tmp\sample-source\sample.jsonl
 
@@ -53,12 +55,13 @@ enabled = false
 filter_model = "mock"
 distill_model = "mock"
 classify_model = "mock"
+aggregate_model = "mock"
 evolve_model = "mock"
 temperature = 0.2
 max_retries = 1
 '@ | Set-Content -Encoding UTF8 work\tmp\sample-config.toml
 
-.venv\Scripts\python -m ai_kb.cli backfill --config work\tmp\sample-config.toml
+.venv\Scripts\python -m ai_kb.cli run --no-sync --config work\tmp\sample-config.toml
 .venv\Scripts\python -m ai_kb.cli secret-scan work\tmp\vault
 ```
 

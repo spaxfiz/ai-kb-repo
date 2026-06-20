@@ -32,13 +32,21 @@ enabled = true
 inbox = "work/tmp/inbox"
 
 [llm]
+enabled = false
+# api_base: third-party gateway / router base URL (leave empty for the provider default).
+api_base = ""
+# api_key: credential for LLM distillation/classification/aggregation/evolution. This file is
+# gitignored — the key stays on this machine and never enters any repo.
+api_key = ""
 filter_model = "claude-haiku-4"
 distill_model = "claude-sonnet-4"
 classify_model = "claude-haiku-4"
+aggregate_model = "claude-sonnet-4"
 evolve_model = "claude-sonnet-4"
 temperature = 0.2
 max_retries = 3
-enabled = false
+timeout_seconds = 60
+max_items_per_run = 10 # safety cap; actual batch is auto-picked by file size
 
 [redaction]
 mode = "high-confidence"

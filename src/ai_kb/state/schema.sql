@@ -32,7 +32,6 @@ CREATE TABLE IF NOT EXISTS conversations (
   distilled INTEGER DEFAULT 0,
   filtered_keep INTEGER,
   filter_reason TEXT,
-  classified INTEGER DEFAULT 0,
   created_at REAL NOT NULL
 );
 

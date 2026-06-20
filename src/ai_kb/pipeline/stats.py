@@ -27,8 +27,8 @@ def run(ctx: Context) -> StageResult:
 
 
 def build_stats(ctx: Context) -> Stats:
-    conv_total = int(ctx.db.one("SELECT COUNT(*) AS c FROM conversations")["c"])
-    notes_total = int(ctx.db.one("SELECT COUNT(*) AS c FROM notes")["c"])
+    conv_total = ctx.db.scalar_int("SELECT COUNT(*) FROM conversations")
+    notes_total = ctx.db.scalar_int("SELECT COUNT(*) FROM notes")
     by_source = {
         str(row["source"]): int(row["c"])
         for row in ctx.db.query("SELECT source, COUNT(*) AS c FROM conversations GROUP BY source")
@@ -37,21 +37,15 @@ def build_stats(ctx: Context) -> Stats:
         str(row["host"]): int(row["c"])
         for row in ctx.db.query("SELECT host, COUNT(*) AS c FROM conversations GROUP BY host")
     }
-    filtered_total = int(
-        ctx.db.one("SELECT COUNT(*) AS c FROM conversations WHERE filtered_keep IS NOT NULL")["c"]
+    filtered_total = ctx.db.scalar_int(
+        "SELECT COUNT(*) FROM conversations WHERE filtered_keep IS NOT NULL"
     )
-    filter_kept = int(
-        ctx.db.one("SELECT COUNT(*) AS c FROM conversations WHERE filtered_keep = 1")["c"]
+    filter_kept = ctx.db.scalar_int("SELECT COUNT(*) FROM conversations WHERE filtered_keep = 1")
+    pending_distill = ctx.db.scalar_int(
+        "SELECT COUNT(*) FROM conversations WHERE filtered_keep = 1 AND distilled = 0"
     )
-    pending_distill = int(
-        ctx.db.one(
-            "SELECT COUNT(*) AS c FROM conversations WHERE filtered_keep = 1 AND distilled = 0"
-        )["c"]
-    )
-    unclassified = int(
-        ctx.db.one(
-            "SELECT COUNT(*) AS c FROM notes WHERE project IS NULL OR project LIKE '%未归类%'"
-        )["c"]
+    unclassified = ctx.db.scalar_int(
+        "SELECT COUNT(*) FROM notes WHERE project IS NULL OR project LIKE '%未归类%'"
     )
     redaction_hits = {
         str(row["kind"]): int(row["c"])
@@ -80,14 +74,10 @@ def build_stats(ctx: Context) -> Stats:
             "SELECT content_type, COUNT(*) AS c FROM notes GROUP BY content_type"
         )
     }
-    low_confidence = int(
-        ctx.db.one("SELECT COUNT(*) AS c FROM notes WHERE confidence = 'low'")["c"]
-    )
-    split_candidates = int(
-        ctx.db.one(
-            "SELECT COUNT(*) AS c FROM notes WHERE word_count > ?",
-            [ctx.config.evolve.split_word_threshold],
-        )["c"]
+    low_confidence = ctx.db.scalar_int("SELECT COUNT(*) FROM notes WHERE confidence = 'low'")
+    split_candidates = ctx.db.scalar_int(
+        "SELECT COUNT(*) FROM notes WHERE word_count > ?",
+        [ctx.config.evolve.split_word_threshold],
     )
     return Stats(
         generated_at=datetime.now().astimezone(),
@@ -129,5 +119,9 @@ def build_stats(ctx: Context) -> Stats:
 def repo_size_mb(path: Path) -> float:
     if not path.exists():
         return 0.0
-    total = sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
+    total = sum(
+        item.stat().st_size
+        for item in path.rglob("*")
+        if item.is_file() and ".git" not in item.parts
+    )
     return round(total / 1024 / 1024, 3)

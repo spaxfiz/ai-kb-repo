@@ -16,8 +16,10 @@ collect
 LLM stages are opt-in:
 
 ```text
-distill -> classify -> evolve
+distill -> classify -> aggregate
 ```
+
+`evolve` remains a separate low-frequency maintenance command.
 
 ## Stage Details
 
@@ -89,6 +91,20 @@ When `[llm].enabled = true`, selected conversations are sent through LiteLLM and
 
 When `[llm].enabled = true`, inbox notes are classified into project folders and tagged.
 
+## aggregate
+
+When `[llm].enabled = true`, evidence notes are grouped by deterministic rules
+(`project` + `topic-key`). Changed groups are sent to the LLM to create or
+update a topic note under:
+
+```text
+notes/projects/<project>/_topics/<topic>.md
+```
+
+Evidence notes keep backlinks to the topic note and are marked
+`content-type: evidence`. Topic notes are marked `content-type: topic` and carry
+`aggregate-hash`, so unchanged groups are skipped on later runs.
+
 ## index
 
 Writes Obsidian index files:
@@ -110,10 +126,15 @@ The dashboard reads this file.
 
 ## evolve
 
-Generates refactor proposals under:
+Writes an audit log of refactor candidates under:
 
 ```text
-meta/refactor/proposals/
+meta/refactor/proposals/<date>.md     # human-readable candidate list
+meta/refactor/proposals/<date>.yaml   # machine-readable candidate data
 ```
 
-`--apply` is intentionally conservative and should be expanded only after real proposal examples are available.
+With `evolve --apply` and `[llm].enabled`, the LLM decides per candidate whether
+to split/merge/reorg/none and the executor applies only the high-confidence
+decisions directly — no manual checkbox. It repoints body and frontmatter links
+and commits each applied refactor separately. It modifies `notes/` only and
+never touches `archive/`. Without LLM, `--apply` writes the audit log only.
