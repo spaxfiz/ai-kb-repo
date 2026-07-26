@@ -110,6 +110,7 @@ def write_entry(
     cites: list[str],
     relation: str = "new",
     targets: list[str] | None = None,
+    hashes: list[str] | None = None,
 ) -> Path:
     name = layout.record_filename(host)
     entry_id = name.removesuffix(".md")
@@ -122,6 +123,7 @@ def write_entry(
             "relation": relation,
             "targets": targets or [],
             "cites": cites,
+            "hashes": hashes or [],
             "created": datetime.now(UTC).isoformat(),
             "title": title.strip(),
         }

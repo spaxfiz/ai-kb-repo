@@ -310,6 +310,18 @@ class StateDB:
             """
         )
 
+    def record_triage(self, conv_id: str, reason: str) -> None:
+        self.execute(
+            """
+            INSERT INTO v2_triage(conv_id, reason, created_at) VALUES (?, ?, ?)
+            ON CONFLICT(conv_id) DO UPDATE SET reason = excluded.reason
+            """,
+            [conv_id, reason, time.time()],
+        )
+
+    def triage_rows(self) -> list[sqlite3.Row]:
+        return self.query("SELECT * FROM v2_triage ORDER BY created_at DESC")
+
     def mark_ingested(self, conv_id: str, entry_count: int) -> None:
         self.execute(
             """

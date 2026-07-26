@@ -151,6 +151,7 @@ class EntryFrontmatter(BaseModel):
     relation: EntryRelation = EntryRelation.new
     targets: list[str] = Field(default_factory=list)
     cites: list[str] = Field(min_length=1)  # R8: no entry without provenance
+    hashes: list[str] = Field(default_factory=list)  # content hashes of cited convs (cross-host dedupe)
     created: str
     title: str
     status: str | None = None  # manual override is a first-class write path (R23)

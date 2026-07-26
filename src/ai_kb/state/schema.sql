@@ -81,6 +81,12 @@ CREATE TABLE IF NOT EXISTS v2_ingested (
   ingested_at REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS v2_triage (
+  conv_id TEXT PRIMARY KEY,
+  reason TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS redaction_hits (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL,
