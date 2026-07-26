@@ -36,11 +36,12 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-# The non-LLM daily flow, in order. LLM stages are inserted after filter
-# when --llm is passed; sync is appended unless --no-sync.
+# The v2 daily flow, in order; sync is appended unless --no-sync.
+# LEGACY_LLM_STAGES are the retired v1 organization layer — out of the default
+# chain, reachable only via `run --only <stage>` during the transition.
 BASE_ORDER: list[str] = list(DAILY_STAGES)
-LLM_STAGES: list[str] = ["distill", "classify", "curate", "aggregate", "reframe"]
-ALL_STAGES: list[str] = [*BASE_ORDER, *LLM_STAGES, "sync"]
+LEGACY_LLM_STAGES: list[str] = ["distill", "classify", "curate", "aggregate", "reframe"]
+ALL_STAGES: list[str] = [*BASE_ORDER, *LEGACY_LLM_STAGES, "sync"]
 
 
 ConfigOpt = Annotated[Path, typer.Option("--config", "-c", help="Path to config.local.toml.")]
@@ -83,11 +84,13 @@ def run_with_record(ctx: Context, name: str) -> StageResult:
 
 
 def plan_stages(only: str | None, from_stage: str | None, llm: bool, no_sync: bool) -> list[str]:
-    """Resolve the ordered stage list for a run from the flags."""
+    """Resolve the ordered stage list for a run from the flags.
+
+    --llm no longer splices the retired v1 organization stages: signal/ingest
+    are already in the daily chain and gate themselves on [llm].enabled.
+    """
+    del llm  # kept for CLI compatibility; semantics moved to signal review
     full = [*BASE_ORDER]
-    if llm:
-        idx = full.index("filter") + 1
-        full[idx:idx] = LLM_STAGES
     if not no_sync:
         full.append("sync")
 
@@ -120,7 +123,7 @@ def run(
     verbose: VerboseOpt = False,
     llm: Annotated[
         bool,
-        typer.Option("--llm", help="Also run distill + classify + aggregate (needs [llm].enabled)."),
+        typer.Option("--llm", help="Enable the LLM second opinion in signal review (needs [llm].enabled)."),
     ] = False,
     no_sync: Annotated[
         bool,
@@ -146,8 +149,21 @@ def run(
         typer.echo(json.dumps(dry_run_preview(cfg, stages), indent=2, ensure_ascii=False))
         return
     ctx = make_context(cfg, verbose=verbose)
+    if llm:
+        ctx.config.v2.signal_llm_review = True
+    from ai_kb.context import RunLock
+    from ai_kb.v2.entries import apply_intents
+
+    lock = RunLock(ctx.state_dir)
+    if not lock.acquire():
+        typer.echo("another ai-kb run holds the lock; exiting")
+        ctx.db.close()
+        raise typer.Exit(1)
     failed_stages: list[str] = []
     try:
+        applied = apply_intents(ctx.vault_dir, ctx.state_dir, cfg.host)
+        if applied:
+            typer.echo(f"applied {applied} queued verdict intent(s)")
         for stage_name in stages:
             result = run_with_record(ctx, stage_name)
             typer.echo(format_result(result))
@@ -156,6 +172,7 @@ def run(
         if failed_stages:
             raise typer.Exit(1)
     finally:
+        lock.release()
         ctx.db.close()
 
 
@@ -289,7 +306,7 @@ def status(config: ConfigOpt = Path("config.local.toml"), verbose: VerboseOpt = 
         ctx.db.close()
 
 
-@app.command()
+@app.command(hidden=True)
 def evolve(
     config: ConfigOpt = Path("config.local.toml"),
     verbose: VerboseOpt = False,
@@ -310,7 +327,7 @@ def evolve(
         ctx.db.close()
 
 
-@app.command()
+@app.command(hidden=True)
 def reframe(
     config: ConfigOpt = Path("config.local.toml"),
     verbose: VerboseOpt = False,

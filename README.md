@@ -53,10 +53,11 @@ The surface is intentionally small:
 
 ```powershell
 .venv\Scripts\python -m ai_kb.cli setup          # create config + probe paths
-.venv\Scripts\python -m ai_kb.cli run            # full pipeline, pushes by default
+.venv\Scripts\python -m ai_kb.cli run            # daily pipeline, pushes by default
+.venv\Scripts\python -m ai_kb.cli ask "..."      # semantic recall with citations
+.venv\Scripts\python -m ai_kb.cli review         # local review dashboard (127.0.0.1)
+.venv\Scripts\python -m ai_kb.cli rebuild <域名>  # regenerate a domain dossier from sources
 .venv\Scripts\python -m ai_kb.cli status         # local state + health
-.venv\Scripts\python -m ai_kb.cli evolve         # note refactor (LLM-decided with --apply)
-.venv\Scripts\python -m ai_kb.cli reframe        # preview cross-project knowledge views
 .venv\Scripts\python -m ai_kb.cli schedule       # install/refresh the daily task
 .venv\Scripts\python -m ai_kb.cli secret-scan    # used by the pre-commit hook
 ```
@@ -66,20 +67,18 @@ Useful `run` flags:
 ```powershell
 .venv\Scripts\python -m ai_kb.cli run --dry-run  # preview plan + discovered files, write nothing
 .venv\Scripts\python -m ai_kb.cli run --no-sync  # run locally, hold back the Git push
-.venv\Scripts\python -m ai_kb.cli run --llm      # also distill, classify, curate, aggregate, and reframe (needs [llm].enabled)
+.venv\Scripts\python -m ai_kb.cli run --llm      # add the LLM second opinion to signal review
 .venv\Scripts\python -m ai_kb.cli run --only clean   # run a single stage for debugging
 .venv\Scripts\python -m ai_kb.cli run --from redact  # resume from a stage to the end
 ```
 
-Build the project-independent knowledge layer for existing notes:
-
-```powershell
-.venv\Scripts\python -m ai_kb.cli reframe --apply
-```
-
-`reframe` keeps project folders as provenance, adds `knowledge-kind`, `subjects`, and
-`contexts` metadata to source notes, then generates cross-context topic pages and MOC
-views under `notes/knowledge/` and `notes/_moc/`.
+The v2 flow archives everything, indexes everything (hybrid FTS + vector,
+Chinese-aware), and distills only signal-bearing conversations into per-domain
+dossier entries with mandatory provenance. Dossiers and the adjudication
+queue are derived views over `v2/entries/` + `v2/verdicts/`; see
+[Pipeline Flow](docs/pipeline-flow.md). The v1 note-organization layer
+(distill/classify/curate/aggregate/reframe/evolve) is retired from the
+default chain but still reachable via `run --only <stage>`.
 
 ## Validation
 

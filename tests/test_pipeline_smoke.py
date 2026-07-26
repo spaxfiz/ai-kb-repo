@@ -87,8 +87,13 @@ def test_non_llm_backfill_pipeline(tmp_path: Path) -> None:
     assert "hidden chain of thought" not in archive_text
     assert "<REDACTED:OPENAI_KEY:" in archive_text
     assert "SQLite for local state" in archive_text
-    assert (vault_dir / "meta" / "stats" / "stats.json").exists()
-    assert (vault_dir / "notes" / "_moc" / "_dashboard.md").exists()
+    # v2: stats are per-host under v2/, the Obsidian MOC layer is frozen.
+    assert (vault_dir / "v2" / "stats" / "windows.json").exists()
+    assert not (vault_dir / "notes" / "_moc" / "_dashboard.md").exists()
+    assert "signal:" in result.output and "ingest:" in result.output
+    assert "distill" not in result.output and "classify" not in result.output
+    manifest_text = (vault_dir / "v2" / "manifest" / "windows.jsonl").read_text(encoding="utf-8")
+    assert "demo-session" in manifest_text
     redaction_map = (state_dir / "redaction_map.jsonl").read_text(encoding="utf-8")
     assert "sk-" + "abcdefghijklmnopqrstuvwxyz123456" in redaction_map
 

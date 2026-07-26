@@ -63,7 +63,7 @@ Current adapters:
 One module per stage:
 
 ```text
-collect -> clean -> redact -> dedupe -> archive -> filter -> distill -> classify -> curate -> aggregate -> reframe -> index -> stats
+collect -> clean -> redact -> dedupe -> archive -> signal -> index -> ingest -> stats  (v2 默认链;v1 组织层阶段文件保留,仅 --only 可达)
 ```
 
 `llm/`
