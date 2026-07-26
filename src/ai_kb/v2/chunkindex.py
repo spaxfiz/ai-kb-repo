@@ -203,27 +203,61 @@ class Index:
         self.conn.commit()
 
     def fts_search(self, query: str, limit: int = 20) -> list[sqlite3.Row]:
-        tables = ["fts_zh"] if _CJK.search(query) else ["fts_en"]
-        if _CJK.search(query) and re.search(r"[A-Za-z]{3,}", query):
+        """Keyword leg: FTS5 (unicode61 + trigram) with a CJK-bigram LIKE
+        fallback — trigram cannot match 2-char CJK terms, and fuzzy recall
+        queries rarely share exact trigrams with the source text."""
+        has_cjk = bool(_CJK.search(query))
+        tables = ["fts_zh"] if has_cjk else ["fts_en"]
+        if has_cjk and re.search(r"[A-Za-z]{3,}", query):
             tables = ["fts_zh", "fts_en"]
         results: list[sqlite3.Row] = []
+        seen: set[int] = set()
         for table in tables:
+            match = _fts_query(query, trigram=table == "fts_zh")
+            if not match:
+                continue
             try:
-                results.extend(
-                    self.conn.execute(
-                        f"""
-                        SELECT c.id, c.kind, c.ref_id, c.seq, c.text, c.source_path,
-                               bm25({table}) AS score
-                        FROM {table} JOIN chunks AS c ON c.id = {table}.rowid
-                        WHERE {table} MATCH ?
-                        ORDER BY score LIMIT ?
-                        """,
-                        [_fts_query(query), limit],
-                    )
+                rows = self.conn.execute(
+                    f"""
+                    SELECT c.id, c.kind, c.ref_id, c.seq, c.text, c.source_path,
+                           bm25({table}) AS score
+                    FROM {table} JOIN chunks AS c ON c.id = {table}.rowid
+                    WHERE {table} MATCH ?
+                    ORDER BY score LIMIT ?
+                    """,
+                    [match, limit],
                 )
             except sqlite3.OperationalError:
                 continue
+            for row in rows:
+                if int(row["id"]) not in seen:
+                    seen.add(int(row["id"]))
+                    results.append(row)
+        if has_cjk:
+            for row in self._like_search(query, limit):
+                if int(row["id"]) not in seen:
+                    seen.add(int(row["id"]))
+                    results.append(row)
         return results
+
+    def _like_search(self, query: str, limit: int) -> list[sqlite3.Row]:
+        bigrams = _cjk_ngrams(query, 2)[:8]
+        if not bigrams:
+            return []
+        matches_expr = " + ".join("(instr(text, ?) > 0)" for _ in bigrams)
+        threshold = 2 if len(bigrams) >= 2 else 1
+        return list(
+            self.conn.execute(
+                f"""
+                SELECT id, kind, ref_id, seq, text, source_path, matches AS score
+                FROM (SELECT id, kind, ref_id, seq, text, source_path,
+                             ({matches_expr}) AS matches FROM chunks)
+                WHERE matches >= ?
+                ORDER BY matches DESC LIMIT ?
+                """,
+                [*bigrams, threshold, limit],
+            )
+        )
 
     def vec_search(self, embedding: list[float], limit: int = 20) -> list[sqlite3.Row]:
         if not self.use_vec:
@@ -243,9 +277,29 @@ class Index:
         )
 
 
-def _fts_query(query: str) -> str:
+def _fts_query(query: str, trigram: bool = False) -> str:
     terms = [t for t in re.split(r"[^\w一-鿿]+", query) if t]
-    return " OR ".join(f'"{term}"' for term in terms) or '""'
+    if trigram:
+        expanded: list[str] = []
+        for term in terms:
+            if _CJK.search(term) and len(term) > 3:
+                expanded.extend(_cjk_ngrams(term, 3)[:24])
+            else:
+                expanded.append(term)
+        terms = expanded
+    return " OR ".join(f'"{term}"' for term in terms if len(term) >= (3 if trigram and _CJK.search(term) else 1))
+
+
+def _cjk_ngrams(text: str, n: int) -> list[str]:
+    grams: list[str] = []
+    seen: set[str] = set()
+    for run in re.findall(r"[一-鿿]{2,}", text):
+        for i in range(len(run) - n + 1):
+            gram = run[i : i + n]
+            if gram not in seen:
+                seen.add(gram)
+                grams.append(gram)
+    return grams
 
 
 def open_index(ctx: Context) -> Index:

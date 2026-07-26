@@ -160,6 +160,37 @@ def run(
 
 
 @app.command()
+def ask(
+    query: Annotated[str, typer.Argument(help="自然语言问题,支持模糊中文/英文查询。")],
+    config: ConfigOpt = Path("config.local.toml"),
+    limit: Annotated[int, typer.Option("--limit", "-n", help="返回条数。")] = 8,
+    no_llm: Annotated[bool, typer.Option("--no-llm", help="仅检索,不做 LLM 合成回答。")] = False,
+    verbose: VerboseOpt = False,
+) -> None:
+    """语义检索全部归档与领域档案,返回带出处的结果。"""
+    from ai_kb.v2 import search as v2_search
+
+    ctx = build_ctx(config, verbose=verbose)
+    hits, degraded = v2_search.search(ctx, query, limit=limit)
+    if degraded:
+        typer.echo("⚠ 向量检索不可用,已降级为关键词检索。")
+    if not hits:
+        typer.echo("未找到相关内容。可尝试换一种说法,或先运行 run 更新索引。")
+        return
+    if not no_llm:
+        answer = v2_search.synthesize(ctx, query, hits)
+        if answer:
+            typer.echo(answer)
+            typer.echo("")
+    for i, hit in enumerate(hits, 1):
+        flag = " [有争议]" if hit.disputed else ""
+        label = hit.title if hit.kind == "entry" else hit.ref_id
+        typer.echo(f"[{i}]{flag} ({hit.kind}) {label}")
+        typer.echo(f"    {hit.snippet[:120].replace(chr(10), ' ')}")
+        typer.echo(f"    来源: {hit.source}")
+
+
+@app.command()
 def setup(
     config: Annotated[
         Path,
