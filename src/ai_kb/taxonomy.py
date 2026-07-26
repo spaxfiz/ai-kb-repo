@@ -20,13 +20,17 @@ CANONICAL_SOFTWARE_PROJECT = "软件开发与工具"
 
 PROJECT_ALIASES = {
     "ai-kb": CANONICAL_AI_KB_PROJECT,
+    "ai-kb-repo": CANONICAL_AI_KB_PROJECT,
     "ai-knowledge-base": CANONICAL_AI_KB_PROJECT,
     "ai-knowledgebase": CANONICAL_AI_KB_PROJECT,
+    "ai-conversation-kb": CANONICAL_AI_KB_PROJECT,
     "ai-kb项目": CANONICAL_AI_KB_PROJECT,
     "ai-kb-project": CANONICAL_AI_KB_PROJECT,
     "ai知识库": CANONICAL_AI_KB_PROJECT,
     "ai对话知识库": CANONICAL_AI_KB_PROJECT,
     "ai对话知识库项目": CANONICAL_AI_KB_PROJECT,
+    "project/ai-kb": CANONICAL_AI_KB_PROJECT,
+    "project/ai-conversation-kb": CANONICAL_AI_KB_PROJECT,
     "项目-ai对话知识库": CANONICAL_AI_KB_PROJECT,
     "项目:ai对话知识库": CANONICAL_AI_KB_PROJECT,
     "项目-ai-kb": CANONICAL_AI_KB_PROJECT,
@@ -351,7 +355,36 @@ def canonical_project(value: str | None) -> str:
     if not value:
         return CANONICAL_UNKNOWN_PROJECT
     clean = value.replace("[[", "").replace("]]", "").strip()
-    return PROJECT_ALIASES.get(alias_key(clean), clean or CANONICAL_UNKNOWN_PROJECT)
+    direct = PROJECT_ALIASES.get(alias_key(clean))
+    if direct:
+        return direct
+    path_segments = project_path_segments(clean)
+    if path_segments:
+        for segment in reversed(path_segments):
+            aliased = PROJECT_ALIASES.get(alias_key(segment))
+            if aliased:
+                return aliased
+        return CANONICAL_UNKNOWN_PROJECT
+    return clean or CANONICAL_UNKNOWN_PROJECT
+
+
+def project_path_segments(value: str) -> list[str]:
+    raw = value.strip().strip("'\"")
+    raw = re.sub(r"^file://", "", raw, flags=re.IGNORECASE)
+    if not re.search(r"[\\/]", raw) and not re.match(r"^[A-Za-z]:", raw):
+        return []
+    parts = [part for part in re.split(r"[\\/]+", raw.rstrip("\\/")) if part]
+    segments = [part for part in parts if not re.fullmatch(r"[A-Za-z]:", part)]
+    if any(PROJECT_ALIASES.get(alias_key(segment)) for segment in segments):
+        return segments
+    if (
+        raw.startswith(("/", "\\", "~"))
+        or re.match(r"^[A-Za-z]:", raw)
+        or raw.startswith(("./", "../", ".\\", "..\\"))
+        or len(segments) >= 3
+    ):
+        return segments
+    return []
 
 
 def canonical_topic_key(value: str | None) -> str:

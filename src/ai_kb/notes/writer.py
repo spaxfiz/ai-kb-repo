@@ -33,21 +33,37 @@ def slugify(value: str) -> str:
     return safe[:80].strip(" .") or "note"
 
 
-def note_from_payload(payload: dict[str, Any], source_session: str, host: str | None) -> Note:
+def note_from_payload(
+    payload: dict[str, Any],
+    source_session: str | None = None,
+    host: str | None = None,
+    source_sessions: list[str] | None = None,
+) -> Note:
     title = str(payload.get("title") or "Untitled")
     raw_fm = payload.get("frontmatter")
     fm_payload: dict[str, Any] = raw_fm if isinstance(raw_fm, dict) else {}
     project = fm_payload.get("project")
+    fm_source_sessions = fm_payload.get("source-sessions")
+    if isinstance(fm_source_sessions, list):
+        sessions = [str(item) for item in fm_source_sessions]
+    elif fm_source_sessions:
+        sessions = [str(fm_source_sessions)]
+    elif source_sessions is not None:
+        sessions = source_sessions
+    elif source_session:
+        sessions = [source_session]
+    else:
+        sessions = []
     front = NoteFrontmatter.model_validate(
         {
             "title": title,
             "created": fm_payload.get("created") or date.today().isoformat(),
-            "source-sessions": fm_payload.get("source-sessions") or [source_session],
             "host": fm_payload.get("host") or host,
             "tags": fm_payload.get("tags") or [],
             "content-type": fm_payload.get("content-type") or "concept",
             "confidence": fm_payload.get("confidence") or "medium",
             **fm_payload,
+            "source-sessions": sessions,
             "project": canonical_project(str(project)) if project else None,
         }
     )

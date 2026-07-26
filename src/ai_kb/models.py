@@ -78,6 +78,11 @@ class NoteFrontmatter(BaseModel):
     content_type: str = Field(default="concept", alias="content-type")
     topic_key: str | None = Field(default=None, alias="topic-key")
     claim_type: str | None = Field(default=None, alias="claim-type")
+    knowledge_kind: str | None = Field(default=None, alias="knowledge-kind")
+    subjects: list[str] = Field(default_factory=list)
+    contexts: list[str] = Field(default_factory=list)
+    projects: list[str] = Field(default_factory=list)
+    taxonomy_version: int | None = Field(default=None, alias="taxonomy-version")
     aggregate_hash: str | None = Field(default=None, alias="aggregate-hash")
     evidence_notes: list[str] = Field(default_factory=list, alias="evidence-notes")
     confidence: str = "medium"

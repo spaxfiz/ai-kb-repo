@@ -26,6 +26,7 @@ from ai_kb.pipeline import classify as classify_stage
 from ai_kb.pipeline import curate as curate_stage
 from ai_kb.pipeline import distill as distill_stage
 from ai_kb.pipeline import evolve as evolve_stage
+from ai_kb.pipeline import reframe as reframe_stage
 from ai_kb.schedule import install_daily
 from ai_kb.security.secrets import scan_paths, staged_paths
 from ai_kb.sync.git_sync import sync as git_sync
@@ -38,7 +39,7 @@ app = typer.Typer(
 # The non-LLM daily flow, in order. LLM stages are inserted after filter
 # when --llm is passed; sync is appended unless --no-sync.
 BASE_ORDER: list[str] = list(DAILY_STAGES)
-LLM_STAGES: list[str] = ["distill", "classify", "curate", "aggregate"]
+LLM_STAGES: list[str] = ["distill", "classify", "curate", "aggregate", "reframe"]
 ALL_STAGES: list[str] = [*BASE_ORDER, *LLM_STAGES, "sync"]
 
 
@@ -61,6 +62,8 @@ def run_stage(ctx: Context, name: str) -> StageResult:
         return curate_stage.run(ctx)
     if name == "aggregate":
         return aggregate_stage.run(ctx)
+    if name == "reframe":
+        return reframe_stage.run(ctx, apply=True)
     if name == "sync":
         ok, message = git_sync(ctx.vault_dir, f"chore(ai-kb): sync {ctx.config.host}")
         return StageResult(stage="sync", ok=ok, counts={"synced": 1 if ok else 0}, message=message)
@@ -248,16 +251,44 @@ def evolve(
 
 
 @app.command()
+def reframe(
+    config: ConfigOpt = Path("config.local.toml"),
+    verbose: VerboseOpt = False,
+    apply: Annotated[bool, typer.Option("--apply", help="Write derived metadata and knowledge views.")] = False,
+    min_cluster_notes: Annotated[
+        int,
+        typer.Option("--min-cluster-notes", min=2, help="Minimum notes for a cross-context subject page."),
+    ] = 12,
+) -> None:
+    """Build project-independent knowledge views from existing notes."""
+    ctx = build_ctx(config, verbose)
+    run_id = ctx.db.begin_run("reframe", ctx.config.host)
+    try:
+        result = reframe_stage.run(ctx, apply=apply, min_cluster_notes=min_cluster_notes)
+        ctx.db.finish_run(run_id, "success" if result.ok else "failed", result.counts, result.message)
+        typer.echo(format_result(result))
+    except Exception as exc:
+        ctx.db.finish_run(run_id, "failed", {}, str(exc))
+        raise
+    finally:
+        ctx.db.close()
+
+
+@app.command()
 def schedule(
     config: ConfigOpt = Path("config.local.toml"),
     hour: Annotated[int, typer.Option("--hour", help="Daily run hour, 0-23 (local time).")] = 21,
     minute: Annotated[int, typer.Option("--minute", help="Daily run minute, 0-59.")] = 0,
+    llm: Annotated[
+        bool,
+        typer.Option("--llm/--no-llm", help="Include distill+classify+aggregate in the daily task (default: on)."),
+    ] = True,
 ) -> None:
-    """Install a daily system task that runs `run` (idempotent; skips if present)."""
+    """Install a daily system task that runs `run --llm` (idempotent; skips if present)."""
     python = Path(sys.executable)
     project_dir = Path(__file__).parents[2]
     config_abs = config.resolve()
-    result = install_daily(python, project_dir, config_abs, hour=hour, minute=minute)
+    result = install_daily(python, project_dir, config_abs, hour=hour, minute=minute, llm=llm)
     state = "already installed" if result.already_existed else ("installed" if result.ok else "failed")
     typer.echo(f"schedule: {state} - {result.message}")
     if not result.ok:

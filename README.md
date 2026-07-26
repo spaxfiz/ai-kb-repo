@@ -49,13 +49,14 @@ Then read these in order:
 
 ## Commands
 
-The surface is intentionally small — five commands:
+The surface is intentionally small:
 
 ```powershell
 .venv\Scripts\python -m ai_kb.cli setup          # create config + probe paths
 .venv\Scripts\python -m ai_kb.cli run            # full pipeline, pushes by default
 .venv\Scripts\python -m ai_kb.cli status         # local state + health
 .venv\Scripts\python -m ai_kb.cli evolve         # note refactor (LLM-decided with --apply)
+.venv\Scripts\python -m ai_kb.cli reframe        # preview cross-project knowledge views
 .venv\Scripts\python -m ai_kb.cli schedule       # install/refresh the daily task
 .venv\Scripts\python -m ai_kb.cli secret-scan    # used by the pre-commit hook
 ```
@@ -65,10 +66,20 @@ Useful `run` flags:
 ```powershell
 .venv\Scripts\python -m ai_kb.cli run --dry-run  # preview plan + discovered files, write nothing
 .venv\Scripts\python -m ai_kb.cli run --no-sync  # run locally, hold back the Git push
-.venv\Scripts\python -m ai_kb.cli run --llm      # also distill + classify + aggregate (needs [llm].enabled)
+.venv\Scripts\python -m ai_kb.cli run --llm      # also distill, classify, curate, aggregate, and reframe (needs [llm].enabled)
 .venv\Scripts\python -m ai_kb.cli run --only clean   # run a single stage for debugging
 .venv\Scripts\python -m ai_kb.cli run --from redact  # resume from a stage to the end
 ```
+
+Build the project-independent knowledge layer for existing notes:
+
+```powershell
+.venv\Scripts\python -m ai_kb.cli reframe --apply
+```
+
+`reframe` keeps project folders as provenance, adds `knowledge-kind`, `subjects`, and
+`contexts` metadata to source notes, then generates cross-context topic pages and MOC
+views under `notes/knowledge/` and `notes/_moc/`.
 
 ## Validation
 

@@ -71,6 +71,7 @@ def call_structured[T: BaseModel](
     schema: type[T],
     temperature: float,
     max_retries: int,
+    thinking_effort: str = "max",
     api_key: str | None = None,
     api_base: str | None = None,
     timeout_seconds: int = 60,
@@ -93,6 +94,7 @@ def call_structured[T: BaseModel](
                 model=litellm_model_name(model, normalized_api_base),
                 prompt=prompt,
                 temperature=temperature,
+                thinking_effort=thinking_effort,
                 timeout_seconds=timeout_seconds,
                 progress=progress,
                 extra=extra,
@@ -114,6 +116,7 @@ def stream_completion_content(
     timeout_seconds: int,
     progress: Callable[[str], None] | None,
     extra: dict[str, str],
+    thinking_effort: str = "max",
 ) -> str:
     start = time.monotonic()
     chunks = 0
@@ -125,6 +128,7 @@ def stream_completion_content(
         model=model,
         messages=[{"role": "user", "content": prompt}],
         temperature=temperature,
+        reasoning_effort=thinking_effort,
         response_format={"type": "json_object"},
         timeout=timeout_seconds,
         stream=True,

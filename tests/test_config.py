@@ -19,3 +19,4 @@ def test_load_config_accepts_utf8_bom(tmp_path: Path) -> None:
     assert loaded.host == "windows"
     assert loaded.data_repo_path.name == "vault"
     assert loaded.local_state_dir.name == "state"
+    assert loaded.llm.thinking_effort == "max"

@@ -10,13 +10,35 @@ echo "=== ai-kb cold start ($(uname -s)) ==="
 echo
 
 # --- 1. Python venv --------------------------------------------------------
+PYTHON_BIN=""
+for candidate in python3.12 python3; do
+  if command -v "$candidate" >/dev/null 2>&1 \
+    && "$candidate" -c 'import sys; raise SystemExit(sys.version_info < (3, 12))' >/dev/null 2>&1; then
+    PYTHON_BIN="$candidate"
+    break
+  fi
+done
+if [ -z "$PYTHON_BIN" ]; then
+  echo "Python 3.12+ is required. Install it, then re-run bootstrap."
+  exit 1
+fi
+
+if [ -x ".venv/bin/python" ] \
+  && ! ".venv/bin/python" -c 'import sys; raise SystemExit(sys.version_info < (3, 12))' >/dev/null 2>&1; then
+  echo "[1/6] Existing virtual environment is older than Python 3.12; recreating it..."
+  rm -rf .venv
+fi
+
 if [ ! -x ".venv/bin/python" ]; then
   echo "[1/6] Creating virtual environment..."
-  python3 -m venv .venv
+  "$PYTHON_BIN" -m venv .venv
 else
   echo "[1/6] Virtual environment already exists."
 fi
 PY=".venv/bin/python"
+if ! "$PY" -m pip --version >/dev/null 2>&1; then
+  "$PY" -m ensurepip --upgrade >/dev/null
+fi
 
 echo "[2/6] Installing dependencies..."
 "$PY" -m pip install --upgrade pip >/dev/null
@@ -47,7 +69,7 @@ elif command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
   gh repo create ai-kb-vault --private --clone=false || true
   OWNER="$(gh api user --jq .login)"
   git clone "https://github.com/$OWNER/ai-kb-vault.git" "$VAULT" \
-    || { echo "  Clone failed. Create the repo manually, then re-run."; }
+    || { echo "  Clone failed. Create the repo manually, then re-run."; exit 1; }
 else
   echo "  gh CLI not found or not logged in. Do this manually:"
   echo "    1) On GitHub, create a PRIVATE repo named: ai-kb-vault"
@@ -55,13 +77,19 @@ else
   printf "  Paste the clone URL (or leave blank to skip): "
   read -r URL || URL=""
   if [ -n "$URL" ]; then
-    git clone "$URL" "$VAULT" || echo "  Clone failed; check the URL and re-run."
+    git clone "$URL" "$VAULT" || { echo "  Clone failed; check the URL and re-run."; exit 1; }
+  else
+    echo "  No vault repo configured; bootstrap cannot continue."
+    exit 1
   fi
 fi
 
-if [ -d "$VAULT" ]; then
+if git -C "$VAULT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   "$PY" -m ai_kb.cli configure --data-repo-path "$VAULT"
   echo "  data_repo_path set to $VAULT"
+else
+  echo "  Vault path is not a Git repository: $VAULT"
+  exit 1
 fi
 
 # --- 4. LLM credentials (optional) ----------------------------------------

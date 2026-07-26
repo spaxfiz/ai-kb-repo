@@ -16,7 +16,7 @@ collect
 LLM stages are opt-in:
 
 ```text
-distill -> classify -> aggregate
+distill -> classify -> curate -> aggregate -> reframe
 ```
 
 `evolve` remains a separate low-frequency maintenance command.
@@ -104,6 +104,14 @@ notes/projects/<project>/_topics/<topic>.md
 Evidence notes keep backlinks to the topic note and are marked
 `content-type: evidence`. Topic notes are marked `content-type: topic` and carry
 `aggregate-hash`, so unchanged groups are skipped on later runs.
+
+## reframe
+
+Keeps project folders as provenance while building a project-independent knowledge layer.
+It enriches notes with a stable `knowledge-kind` and open `subjects` / `contexts`, then
+generates cross-context topic pages under `notes/knowledge/topics/` when a subject appears
+in enough notes and contexts. It also writes four MOC lenses: capability, problem, method,
+and decision.
 
 ## index
 

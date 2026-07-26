@@ -53,6 +53,7 @@ def run(ctx: Context) -> StageResult:
                     ClassificationDecision,
                     ctx.config.llm.temperature,
                     ctx.config.llm.max_retries,
+                    thinking_effort=ctx.config.llm.thinking_effort,
                     api_key=ctx.config.llm.api_key,
                     api_base=ctx.config.llm.api_base,
                     timeout_seconds=ctx.config.llm.timeout_seconds,

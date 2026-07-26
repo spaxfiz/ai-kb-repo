@@ -80,6 +80,13 @@ class StateDB:
         )
         return None if row is None else str(row["fingerprint"])
 
+    def source_file_paths(self, source: str) -> list[str]:
+        rows = self.query(
+            "SELECT path FROM source_files WHERE source = ? ORDER BY path",
+            [source],
+        )
+        return [str(row["path"]) for row in rows]
+
     def failed_staging_paths(self, source: str) -> set[str]:
         rows = self.query(
             "SELECT path FROM staging_files WHERE source = ? AND status = 'failed'",
@@ -134,6 +141,32 @@ class StateDB:
         redacted_path: str | None = None,
         content_hash: str | None = None,
     ) -> None:
+        existing = self.one(
+            "SELECT content_hash FROM conversations WHERE conv_id = ?",
+            [conv_id],
+        )
+        content_changed = (
+            existing is not None
+            and content_hash is not None
+            and existing["content_hash"] is not None
+            and str(existing["content_hash"]) != content_hash
+        )
+        if content_changed:
+            self.execute(
+                """
+                UPDATE conversations
+                SET redacted_path = NULL,
+                    archive_md_path = NULL,
+                    archive_json_path = NULL,
+                    archived_at = NULL,
+                    duplicate_of = NULL,
+                    filtered_keep = NULL,
+                    filter_reason = NULL,
+                    distilled = 0
+                WHERE conv_id = ?
+                """,
+                [conv_id],
+            )
         self.execute(
             """
             INSERT INTO conversations(conv_id, source, host, cleaned_path, redacted_path, content_hash, created_at)

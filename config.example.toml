@@ -44,6 +44,8 @@ classify_model = "claude-haiku-4"
 aggregate_model = "claude-sonnet-4"
 evolve_model = "claude-sonnet-4"
 temperature = 0.2
+# Maps to LiteLLM/OpenAI-compatible `reasoning_effort`.
+thinking_effort = "max"
 max_retries = 3
 timeout_seconds = 60
 max_items_per_run = 10 # safety cap; actual batch is auto-picked by file size

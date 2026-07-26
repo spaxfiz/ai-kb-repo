@@ -42,6 +42,7 @@ class LLMConfig(BaseModel):
     aggregate_model: str | None = None
     evolve_model: str = "claude-sonnet-4"
     temperature: float = 0.2
+    thinking_effort: str = "max"
     max_retries: int = 3
     timeout_seconds: int = 60
     max_items_per_run: int = 10

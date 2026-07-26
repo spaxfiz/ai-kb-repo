@@ -96,6 +96,7 @@ After LiteLLM routing and credentials are ready, set in `config.local.toml`:
 ```toml
 [llm]
 enabled = true
+thinking_effort = "max"  # forwarded as LiteLLM `reasoning_effort`
 ```
 
 Then include the LLM stages in a run:

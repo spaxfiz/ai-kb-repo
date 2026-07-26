@@ -13,6 +13,17 @@ def test_project_aliases_merge_ai_kb_names() -> None:
     assert canonical_project("[[项目:AI对话知识库]]") == "AI-KB项目"
 
 
+def test_path_like_project_hint_uses_known_project_alias() -> None:
+    assert canonical_project("/Users/me/Documents/Project/spaxfiz/ai-kb-repo") == "AI-KB项目"
+    assert canonical_project(r"C:\Users\me\Documents\ai-conversation-kb") == "AI-KB项目"
+
+
+def test_unknown_path_like_project_hint_falls_back_to_unknown() -> None:
+    assert canonical_project("/Users/me/Documents/tmp/random-scratch") == "未归类"
+    assert canonical_project("投资/交易策略") == "投资/交易策略"
+    assert infer_project("/Users/me/Documents/tmp/random-scratch", "AI 对话复盘", "产品策略讨论。", "") == "未归类"
+
+
 def test_project_can_be_inferred_from_ai_kb_context() -> None:
     assert infer_project("", "Dataview 安装", "Obsidian vault 和 aggregate pipeline", "AI-KB项目") == "AI-KB项目"
 

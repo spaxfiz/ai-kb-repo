@@ -28,16 +28,25 @@ class ScheduleResult:
     message: str
 
 
-def install_daily(python: Path, project_dir: Path, config: Path, hour: int = 21, minute: int = 0) -> ScheduleResult:
+def install_daily(
+    python: Path,
+    project_dir: Path,
+    config: Path,
+    hour: int = 21,
+    minute: int = 0,
+    llm: bool = True,
+) -> ScheduleResult:
     """Install (or detect) a daily task running ``python -m ai_kb.cli run`` at HH:MM.
 
     ``run`` pushes by default, so the scheduled job needs no separate sync step.
+    When ``llm=True`` (the default), ``--llm`` is appended so distill/classify/
+    aggregate run automatically every day.
     """
     if sys.platform == "win32":
-        return _install_windows(python, project_dir, config, hour, minute)
+        return _install_windows(python, project_dir, config, hour, minute, llm)
     if sys.platform == "darwin":
-        return _install_macos(python, project_dir, config, hour, minute)
-    return _install_linux(python, project_dir, config, hour, minute)
+        return _install_macos(python, project_dir, config, hour, minute, llm)
+    return _install_linux(python, project_dir, config, hour, minute, llm)
 
 
 def status() -> ScheduleResult:
@@ -68,10 +77,13 @@ def _windows_task_exists() -> bool:
     return result.returncode == 0
 
 
-def _install_windows(python: Path, project_dir: Path, config: Path, hour: int, minute: int) -> ScheduleResult:
+def _install_windows(
+    python: Path, project_dir: Path, config: Path, hour: int, minute: int, llm: bool
+) -> ScheduleResult:
     if _windows_task_exists():
         return ScheduleResult(True, True, f"task '{TASK_NAME}' already exists; left as is")
-    command = f'"{python}" -m ai_kb.cli run --config "{config}"'
+    llm_flag = " --llm" if llm else ""
+    command = f'"{python}" -m ai_kb.cli run --config "{config}"{llm_flag}'
     result = subprocess.run(
         [
             "schtasks", "/Create", "/TN", TASK_NAME,
@@ -99,11 +111,12 @@ def _macos_plist_path() -> Path:
     return Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
 
 
-def _install_macos(python: Path, project_dir: Path, config: Path, hour: int, minute: int) -> ScheduleResult:
+def _install_macos(python: Path, project_dir: Path, config: Path, hour: int, minute: int, llm: bool) -> ScheduleResult:
     plist_path = _macos_plist_path()
     if plist_path.exists():
         return ScheduleResult(True, True, f"launch agent already exists at {plist_path}")
     plist_path.parent.mkdir(parents=True, exist_ok=True)
+    llm_args = "    <string>--llm</string>\n" if llm else ""
     plist = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -115,7 +128,7 @@ def _install_macos(python: Path, project_dir: Path, config: Path, hour: int, min
     <string>-m</string><string>ai_kb.cli</string>
     <string>run</string>
     <string>--config</string><string>{config}</string>
-  </array>
+{llm_args}  </array>
   <key>WorkingDirectory</key><string>{project_dir}</string>
   <key>StartCalendarInterval</key>
   <dict><key>Hour</key><integer>{hour}</integer><key>Minute</key><integer>{minute}</integer></dict>
@@ -139,11 +152,17 @@ def _read_crontab() -> str:
     return result.stdout if result.returncode == 0 else ""
 
 
-def _install_linux(python: Path, project_dir: Path, config: Path, hour: int, minute: int) -> ScheduleResult:
+def _install_linux(
+    python: Path, project_dir: Path, config: Path, hour: int, minute: int, llm: bool
+) -> ScheduleResult:
     existing = _read_crontab()
     if CRON_MARKER in existing:
         return ScheduleResult(True, True, "crontab already has an ai-kb-daily entry")
-    line = f'{minute} {hour} * * * cd "{project_dir}" && "{python}" -m ai_kb.cli run --config "{config}" {CRON_MARKER}'
+    llm_flag = " --llm" if llm else ""
+    line = (
+        f'{minute} {hour} * * * cd "{project_dir}" && "{python}"'
+        f' -m ai_kb.cli run --config "{config}"{llm_flag} {CRON_MARKER}'
+    )
     new_crontab = existing.rstrip("\n") + ("\n" if existing.strip() else "") + line + "\n"
     result = subprocess.run(
         ["crontab", "-"], input=new_crontab, capture_output=True, text=True, check=False

@@ -51,6 +51,8 @@ type: moc
 
 # AI 知识库 MOC
 
+[[知识地图]]
+
 ## 项目
 
 ```dataview
