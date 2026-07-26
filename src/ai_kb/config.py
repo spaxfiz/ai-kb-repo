@@ -59,6 +59,22 @@ class EvolveConfig(BaseModel):
     max_actions_per_run: int = 10
 
 
+class V2Config(BaseModel):
+    domains: list[str] = Field(default_factory=lambda: ["投资", "内容创作"])
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = 1536
+    chunk_chars: int = 1200
+    dashboard_port: int = 8377
+    signal_llm_review: bool = False
+
+    @field_validator("domains")
+    @classmethod
+    def _valid_domains(cls, value: list[str]) -> list[str]:
+        from ai_kb.v2.layout import validate_domain
+
+        return [validate_domain(domain) for domain in value]
+
+
 class AppConfig(BaseModel):
     host: str
     data_repo_path: Path
@@ -67,6 +83,7 @@ class AppConfig(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig)
     redaction: RedactionConfig = Field(default_factory=RedactionConfig)
     evolve: EvolveConfig = Field(default_factory=EvolveConfig)
+    v2: V2Config = Field(default_factory=V2Config)
 
     @field_validator("data_repo_path", "local_state_dir", mode="before")
     @classmethod

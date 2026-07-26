@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ai_kb.context import Context
 from ai_kb.models import CleanConversation, StageResult, model_from_json_file
+from ai_kb.v2.layout import record_manifest
 
 
 def run(ctx: Context) -> StageResult:
@@ -20,6 +21,7 @@ def run(ctx: Context) -> StageResult:
         md_path.write_text(render_markdown(conv), encoding="utf-8")
         json_path.write_text(conv.model_dump_json(indent=2, by_alias=True), encoding="utf-8")
         ctx.db.mark_archived(conv.id, str(md_path), str(json_path))
+        record_manifest(ctx.vault_dir, ctx.config.host, conv.id, md_path, json_path)
         archived += 1
     return StageResult(stage="archive", counts={"archived": archived})
 
