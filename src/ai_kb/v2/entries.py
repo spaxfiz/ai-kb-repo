@@ -166,6 +166,57 @@ def _dump(metadata: dict[str, object], body: str) -> str:
     return frontmatter.dumps(post) + "\n"
 
 
+def record_intent(
+    state_dir: Path,
+    decision: str,
+    keep: list[str],
+    supersede: list[str],
+    note: str = "",
+) -> Path:
+    """Queue a verdict while the pipeline holds the run lock (KTD6)."""
+    import json
+
+    path = state_dir / "verdict-intents" / f"{layout.new_ulid()}.json"
+    layout.atomic_write(
+        path,
+        json.dumps(
+            {"decision": decision, "keep": keep, "supersede": supersede, "note": note},
+            ensure_ascii=False,
+        ),
+    )
+    return path
+
+
+def apply_intents(vault: Path, state_dir: Path, host: str) -> int:
+    """Apply queued verdict intents. Called at pipeline start / when lock-free."""
+    import json
+
+    from ai_kb.sync.git_sync import commit_paths
+
+    intents_dir = state_dir / "verdict-intents"
+    if not intents_dir.exists():
+        return 0
+    applied = 0
+    for path in sorted(intents_dir.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            path.unlink(missing_ok=True)
+            continue
+        verdict_path = write_verdict(
+            vault,
+            host,
+            decision=str(data.get("decision") or "keep"),
+            keep=[str(x) for x in data.get("keep") or []],
+            supersede=[str(x) for x in data.get("supersede") or []],
+            note=str(data.get("note") or ""),
+        )
+        commit_paths(vault, [verdict_path], f"v2: verdict {verdict_path.stem} (queued intent)")
+        path.unlink(missing_ok=True)
+        applied += 1
+    return applied
+
+
 def fold(entries: list[Entry], verdicts: list[Verdict]) -> Fold:
     result = Fold()
     known = {entry.front.id for entry in entries}

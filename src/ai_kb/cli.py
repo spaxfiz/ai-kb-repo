@@ -191,6 +191,19 @@ def ask(
 
 
 @app.command()
+def review(
+    config: ConfigOpt = Path("config.local.toml"),
+    verbose: VerboseOpt = False,
+) -> None:
+    """启动本地回顾 dashboard(仅绑定 127.0.0.1)。"""
+    from ai_kb.v2.dash.app import serve
+
+    ctx = build_ctx(config, verbose=verbose)
+    typer.echo(f"dashboard: http://127.0.0.1:{ctx.config.v2.dashboard_port}/  (Ctrl+C 退出)")
+    serve(ctx)
+
+
+@app.command()
 def rebuild(
     domain: Annotated[str, typer.Argument(help="要重建的领域名(config [v2].domains 之一)。")],
     config: ConfigOpt = Path("config.local.toml"),

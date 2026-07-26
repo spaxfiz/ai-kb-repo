@@ -1,0 +1,11 @@
+{% if degraded %}<p style="color:#b5651d">⚠ 向量检索不可用,已降级为关键词检索。</p>{% endif %}
+{% for h in hits %}
+<div style="border:1px solid #eee;border-radius:8px;padding:.6rem .9rem;margin:.4rem 0">
+  <strong>{% if h.disputed %}<span style="color:#b5651d">[有争议]</span> {% endif %}{{ h.title }}</strong>
+  <span style="color:#888;font-size:.8rem">({{ h.kind }})</span>
+  <div>{{ h.snippet }}</div>
+  <div style="font-family:monospace;font-size:.78rem;color:#7a6">{{ h.source }}</div>
+</div>
+{% else %}
+{% if q %}<p style="color:#888">未找到相关内容。</p>{% endif %}
+{% endfor %}
