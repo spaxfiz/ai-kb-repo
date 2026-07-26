@@ -191,6 +191,22 @@ def ask(
 
 
 @app.command()
+def rebuild(
+    domain: Annotated[str, typer.Argument(help="要重建的领域名(config [v2].domains 之一)。")],
+    config: ConfigOpt = Path("config.local.toml"),
+    verbose: VerboseOpt = False,
+) -> None:
+    """仅凭条目引用的源对话重建整个领域档案;dangling 引用会中止且不改动 vault。"""
+    from ai_kb.v2 import rebuild as v2_rebuild
+
+    ctx = build_ctx(config, verbose=verbose)
+    result = v2_rebuild.run(ctx, domain)
+    typer.echo(format_result(result))
+    if not result.ok:
+        raise typer.Exit(1)
+
+
+@app.command()
 def setup(
     config: Annotated[
         Path,

@@ -73,6 +73,8 @@ def load_entries(vault: Path) -> tuple[list[Entry], list[str]]:
     if not root.exists():
         return entries, errors
     for path in sorted(root.rglob("*.md")):
+        if any(part.startswith(".") for part in path.relative_to(root).parts):
+            continue  # .rebuilt-* archives of superseded generations
         try:
             post = frontmatter.loads(path.read_text(encoding="utf-8"))
             front = EntryFrontmatter.model_validate(dict(post.metadata))
