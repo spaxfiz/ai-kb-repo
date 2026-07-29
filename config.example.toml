@@ -58,3 +58,10 @@ extra_patterns = []
 split_word_threshold = 800
 split_topic_threshold = 3
 max_actions_per_run = 10
+
+[v2]
+# domains = ["投资", "内容创作"]
+# embedding_model = "text-embedding-3-small"
+# embedding_dimensions = 1536
+# dashboard_port = 8377
+# signal_llm_review = false

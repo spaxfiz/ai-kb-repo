@@ -67,9 +67,11 @@ def test_run_llm_processes_all_classify_items(tmp_path: Path, monkeypatch) -> No
         lambda ctx: StageResult(stage="aggregate", counts={"skipped": 0}),
     )
 
-    result = CliRunner().invoke(app, ["run", "--llm", "--no-sync", "--config", str(config)])
-
-    assert result.exit_code == 0, result.output
+    # v2: legacy organization stages left the default chain; they stay
+    # reachable one-by-one via --only during the transition.
+    runner = CliRunner()
+    for stage in ("classify", "curate"):
+        result = runner.invoke(app, ["run", "--only", stage, "--config", str(config)])
+        assert result.exit_code == 0, result.output
     assert not list(inbox.glob("*.md"))
     assert len(list((vault_dir / "notes" / "_evidence").rglob("*.md"))) == 3
-    assert "curate: ok" in result.output

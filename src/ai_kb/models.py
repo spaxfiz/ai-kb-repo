@@ -127,6 +127,52 @@ class RefactorProposal(BaseModel):
     affected_links: list[str] = Field(default_factory=list)
 
 
+class EntryKind(StrEnum):
+    decision = "decision"
+    howto = "howto"
+    pitfall = "pitfall"
+    fact = "fact"
+    preference = "preference"
+    snippet = "snippet"
+
+
+class EntryRelation(StrEnum):
+    new = "new"
+    supports = "supports"
+    contradicts = "contradicts"
+    supersedes = "supersedes"
+
+
+class EntryFrontmatter(BaseModel):
+    id: str
+    host: str
+    domain: str
+    kind: EntryKind
+    relation: EntryRelation = EntryRelation.new
+    targets: list[str] = Field(default_factory=list)
+    cites: list[str] = Field(min_length=1)  # R8: no entry without provenance
+    hashes: list[str] = Field(default_factory=list)  # content hashes of cited convs (cross-host dedupe)
+    created: str
+    title: str
+    status: str | None = None  # manual override is a first-class write path (R23)
+
+
+class VerdictDecision(StrEnum):
+    keep = "keep"
+    supersede = "supersede"
+    dismiss = "dismiss"
+
+
+class VerdictFrontmatter(BaseModel):
+    id: str
+    host: str
+    decision: VerdictDecision
+    keep: list[str] = Field(default_factory=list)
+    supersede: list[str] = Field(default_factory=list)
+    created: str
+    note: str = ""
+
+
 class StageResult(BaseModel):
     stage: str
     ok: bool = True

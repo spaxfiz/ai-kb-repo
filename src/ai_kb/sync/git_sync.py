@@ -82,7 +82,14 @@ def publish(repo: Path) -> tuple[bool, str]:
     if upstream_exists(repo):
         pull = run_git(repo, ["pull", "--rebase"])
         if pull.returncode != 0:
-            return False, pull.stderr or pull.stdout
+            # Never leave the vault mid-rebase: a wedged rebase makes every
+            # later daily run stage into a broken state. Abort restores the
+            # pre-pull commit; the conflict is reported for manual resolution.
+            abort = run_git(repo, ["rebase", "--abort"])
+            detail = pull.stderr or pull.stdout
+            if abort.returncode == 0:
+                return False, f"pull --rebase failed; rebase aborted, worktree restored: {detail}"
+            return False, f"pull --rebase failed and abort also failed ({abort.stderr}): {detail}"
         push = run_git(repo, ["push"])
         return push.returncode == 0, push.stderr or push.stdout
     push = run_git(repo, ["push", "-u", remote, f"HEAD:refs/heads/{remote_branch}"])

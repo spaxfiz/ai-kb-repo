@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>{{ domain }} — 领域档案</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; }
+  pre { white-space: pre-wrap; background: #fafafa; border: 1px solid #eee; border-radius: 8px; padding: 1rem; }
+  .path { font-family: monospace; font-size: .78rem; color: #7a6; }
+</style>
+</head>
+<body>
+<p><a href="/">← 返回回顾</a></p>
+<pre>{{ view }}</pre>
+<h3>源条目文件(手工编辑入口)</h3>
+{% for id, path in paths.items() %}
+<div class="path">{{ id }} → {{ path }}</div>
+{% endfor %}
+</body>
+</html>

@@ -263,6 +263,77 @@ class StateDB:
     def mark_distilled(self, conv_id: str) -> None:
         self.execute("UPDATE conversations SET distilled = 1 WHERE conv_id = ?", [conv_id])
 
+    def record_signal(self, conv_id: str, keep: bool, reasons: str) -> None:
+        self.execute(
+            """
+            INSERT INTO v2_signal(conv_id, keep, reasons, decided_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(conv_id) DO UPDATE SET
+              keep = excluded.keep,
+              reasons = excluded.reasons,
+              decided_at = excluded.decided_at
+            """,
+            [conv_id, 1 if keep else 0, reasons, time.time()],
+        )
+
+    def add_msg_hashes(self, conv_id: str, hashes: list[str]) -> None:
+        for msg_hash in hashes:
+            self.execute(
+                "INSERT OR IGNORE INTO v2_msg_hashes(conv_id, msg_hash) VALUES (?, ?)",
+                [conv_id, msg_hash],
+            )
+
+    def repeat_conv_count(self, conv_id: str, hashes: list[str], min_shared: int = 2) -> int:
+        """How many *other* conversations share at least ``min_shared`` user-message hashes."""
+        if not hashes:
+            return 0
+        placeholders = ",".join("?" for _ in hashes)
+        return self.scalar_int(
+            f"""
+            SELECT COUNT(*) FROM (
+              SELECT conv_id FROM v2_msg_hashes
+              WHERE msg_hash IN ({placeholders}) AND conv_id != ?
+              GROUP BY conv_id
+              HAVING COUNT(DISTINCT msg_hash) >= ?
+            )
+            """,
+            [*hashes, conv_id, min_shared],
+        )
+
+    def conversations_needing_ingest(self) -> list[sqlite3.Row]:
+        return self.query(
+            """
+            SELECT c.* FROM conversations AS c
+            WHERE c.filtered_keep = 1 AND c.duplicate_of IS NULL
+              AND NOT EXISTS (SELECT 1 FROM v2_ingested AS i WHERE i.conv_id = c.conv_id)
+            ORDER BY c.archived_at
+            """
+        )
+
+    def record_triage(self, conv_id: str, reason: str) -> None:
+        self.execute(
+            """
+            INSERT INTO v2_triage(conv_id, reason, created_at) VALUES (?, ?, ?)
+            ON CONFLICT(conv_id) DO UPDATE SET reason = excluded.reason
+            """,
+            [conv_id, reason, time.time()],
+        )
+
+    def triage_rows(self) -> list[sqlite3.Row]:
+        return self.query("SELECT * FROM v2_triage ORDER BY created_at DESC")
+
+    def mark_ingested(self, conv_id: str, entry_count: int) -> None:
+        self.execute(
+            """
+            INSERT INTO v2_ingested(conv_id, entry_count, ingested_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(conv_id) DO UPDATE SET
+              entry_count = excluded.entry_count,
+              ingested_at = excluded.ingested_at
+            """,
+            [conv_id, entry_count, time.time()],
+        )
+
     def register_note(
         self,
         slug: str,

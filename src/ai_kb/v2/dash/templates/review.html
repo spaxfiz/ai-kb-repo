@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>ai-kb 回顾</title>
+<script src="/static/htmx.min.js"></script>
+<style>
+  body { font-family: -apple-system, "PingFang SC", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 2rem; border-bottom: 1px solid #eee; padding-bottom: .3rem; }
+  .bars { display: flex; align-items: flex-end; gap: 2px; height: 120px; }
+  .bar { background: #4a7cba; min-width: 6px; flex: 1; position: relative; }
+  .bar span { position: absolute; bottom: -1.4rem; left: 0; font-size: .55rem; color: #999; transform: rotate(45deg); }
+  .card { border: 1px solid #e5e5e5; border-radius: 8px; padding: .8rem 1rem; margin: .6rem 0; }
+  .muted { color: #888; font-size: .85rem; } .path { font-family: monospace; font-size: .78rem; color: #7a6; }
+  .disputed { color: #b5651d; font-weight: 600; }
+  button { padding: .25rem .7rem; margin-right: .4rem; border-radius: 6px; border: 1px solid #ccc; background: #f7f7f7; cursor: pointer; }
+  input[type=text] { padding: .35rem .6rem; width: 60%; border: 1px solid #ccc; border-radius: 6px; }
+  .pill { display: inline-block; background: #eef; border-radius: 10px; padding: 0 .5rem; margin-left: .4rem; font-size: .8rem; }
+</style>
+</head>
+<body>
+<h1>ai-kb 回顾 <span class="muted">host: {{ host }}</span></h1>
+
+<form method="get" action="/">
+  <label>时间段 <input type="date" name="start" value="{{ start }}"> — <input type="date" name="end" value="{{ end }}"></label>
+  <button type="submit">切换</button>
+</form>
+
+<h2>检索</h2>
+<input type="text" name="q" placeholder="模糊提问,例如:我之前对转债溢价的看法"
+       hx-get="/search" hx-trigger="keyup changed delay:400ms" hx-target="#search-results">
+<div id="search-results"></div>
+
+<h2>AI 活动概览({{ start }} ~ {{ end }},全领域含工程)</h2>
+{% if day_rows %}
+<div class="bars">
+  {% for day, sources, total in day_rows %}
+  <div class="bar" style="height: {{ (total * 100 / max_day) | round(1) }}%"
+       title="{{ day }}: {% for s, c in sources.items() %}{{ s }}×{{ c }} {% endfor %}">
+    <span>{{ day[5:] }}</span>
+  </div>
+  {% endfor %}
+</div>
+<p class="muted" style="margin-top:2rem">共 {{ day_rows | map(attribute=2) | sum }} 段对话 / {{ day_rows | length }} 个活跃日</p>
+{% else %}
+<p class="muted">该时间段没有归档对话。</p>
+{% endif %}
+
+<h2>领域档案</h2>
+{% for d in domains %}
+<div class="card">
+  <a href="/dossier/{{ d }}">{{ d }}</a>
+  <span class="pill">active {{ domain_stats[d].active }}</span>
+  {% if domain_stats[d].disputed %}<span class="pill disputed">disputed {{ domain_stats[d].disputed }}</span>{% endif %}
+</div>
+{% endfor %}
+
+<h2>本期新条目({{ new_entries | length }})</h2>
+{% for e in new_entries %}
+<div class="card">
+  <strong>{{ e.front.title }}</strong> <span class="pill">{{ e.front.domain }}/{{ e.front.kind.value }}</span>
+  <div class="muted">出处: {{ e.front.cites | join(', ') }}</div>
+  <div class="path">{{ entry_paths[e.front.id] }}</div>
+</div>
+{% else %}
+<p class="muted">本期没有新条目。</p>
+{% endfor %}
+
+<h2>待裁决({{ queue | length }})</h2>
+{% for item in queue %}
+<div class="card">
+  <div><span class="disputed">挑战:</span> {{ item.challenger_title }} <span class="path">{{ item.challenger_path }}</span></div>
+  {% for tid, ttitle in item.targets %}
+  <div><span class="disputed">既有:</span> {{ ttitle }} <span class="path">{{ item.target_paths[loop.index0] }}</span></div>
+  {% endfor %}
+  <form method="post" action="/verdict" style="margin-top:.5rem">
+    <input type="hidden" name="decision" value="supersede">
+    <input type="hidden" name="keep" value="{{ item.challenger }}">
+    <input type="hidden" name="supersede" value="{{ item.targets | map(attribute=0) | join(',') }}">
+    <button type="submit">采纳新结论</button>
+  </form>
+  <form method="post" action="/verdict">
+    <input type="hidden" name="decision" value="supersede">
+    <input type="hidden" name="keep" value="{{ item.targets | map(attribute=0) | join(',') }}">
+    <input type="hidden" name="supersede" value="{{ item.challenger }}">
+    <button type="submit">维持既有结论</button>
+  </form>
+</div>
+{% else %}
+<p class="muted">没有待裁决的矛盾。</p>
+{% endfor %}
+
+<h2>疑似冲突候选({{ suspects | length }})</h2>
+{% for s in suspects %}
+<div class="card">
+  <span class="pill">{{ s.domain }}</span> {{ s.title_a }} ↔ {{ s.title_b }}
+  <span class="muted">distance {{ '%.3f' | format(s.distance) }}</span>
+  <form method="post" action="/verdict" style="margin-top:.4rem">
+    <input type="hidden" name="decision" value="supersede">
+    <input type="hidden" name="keep" value="{{ s.entry_b }}">
+    <input type="hidden" name="supersede" value="{{ s.entry_a }}">
+    <button type="submit">B 取代 A</button>
+  </form>
+</div>
+{% else %}
+<p class="muted">没有疑似冲突。</p>
+{% endfor %}
+
+<h2>Triage:有信号但未入域({{ triage | length }})</h2>
+{% for t in triage %}
+<div class="card"><span class="path">{{ t.conv_id }}</span> — {{ t.reason }}</div>
+{% else %}
+<p class="muted">没有待归置的对话。</p>
+{% endfor %}
+
+{% if load_errors %}
+<h2>条目加载错误</h2>
+{% for err in load_errors %}<p class="disputed">{{ err }}</p>{% endfor %}
+{% endif %}
+</body>
+</html>

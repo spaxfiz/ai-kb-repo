@@ -60,6 +60,33 @@ CREATE TABLE IF NOT EXISTS runs (
   error TEXT
 );
 
+CREATE TABLE IF NOT EXISTS v2_signal (
+  conv_id TEXT PRIMARY KEY,
+  keep INTEGER NOT NULL,
+  reasons TEXT NOT NULL,
+  decided_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS v2_msg_hashes (
+  conv_id TEXT NOT NULL,
+  msg_hash TEXT NOT NULL,
+  PRIMARY KEY (conv_id, msg_hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_v2_msg_hash ON v2_msg_hashes(msg_hash);
+
+CREATE TABLE IF NOT EXISTS v2_ingested (
+  conv_id TEXT PRIMARY KEY,
+  entry_count INTEGER NOT NULL DEFAULT 0,
+  ingested_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS v2_triage (
+  conv_id TEXT PRIMARY KEY,
+  reason TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS redaction_hits (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL,
